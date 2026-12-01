@@ -24,6 +24,7 @@ if [ -d ios ] && command -v /usr/libexec/PlistBuddy >/dev/null; then
   if [ -f ios/Podfile ]; then
     sed -i.bak -E "s/^# *platform :ios.*/platform :ios, '15.5'/; s/^platform :ios.*/platform :ios, '15.5'/" ios/Podfile && rm -f ios/Podfile.bak
   fi
+  [ -f ios/Podfile ] && python3 scripts/patch_podfile.py ios/Podfile
   sed -i.bak "s/IPHONEOS_DEPLOYMENT_TARGET = [0-9.]*;/IPHONEOS_DEPLOYMENT_TARGET = 15.5;/" ios/Runner.xcodeproj/project.pbxproj && rm -f ios/Runner.xcodeproj/project.pbxproj.bak
 fi
 

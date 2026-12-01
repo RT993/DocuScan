@@ -29,7 +29,10 @@ jobs:
       - run: rm -f test/widget_test.dart
       - run: flutter pub get
       # Unsigned device build: needs re-signing (Xcode / Sideloadly / your Apple team) to install.
-      - run: flutter build ios --release --no-codesign
+      - name: Build unsigned iOS release
+        run: |
+          set -o pipefail
+          flutter build ios --release --no-codesign -v 2>&1 | tee build.log | tail -120
       - name: Package unsigned IPA
         run: |
           mkdir -p out/Payload

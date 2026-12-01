@@ -47,8 +47,8 @@ Uint8List _run(_Job job) {
       s.format == ExportFormat.png;
   final (ok, out) = lossless
       ? cv.imencode('.png', img)
-      : cv.imencodeParams('.jpg', img,
-          cv.VecI32.fromList([cv.IMWRITE_JPEG_QUALITY, s.jpegQuality]));
+      : cv.imencode('.jpg', img,
+          params: cv.VecI32.fromList([cv.IMWRITE_JPEG_QUALITY, s.jpegQuality]));
   if (!ok) throw StateError('Image encoding failed');
   return out;
 }
@@ -134,7 +134,7 @@ cv.Mat _removeShadows(cv.Mat src) {
     final k = cv.getStructuringElement(cv.MORPH_RECT, (7, 7));
     final bg = cv.medianBlur(cv.dilate(p, k), 21);
     final diff = cv.absDiff(p, bg);
-    final inv = cv.bitwiseNot(diff); // 255 - diff
+    final inv = cv.bitwiseNOT(diff); // 255 - diff
     out.add(cv.normalize(inv, inv, alpha: 0, beta: 255, normType: cv.NORM_MINMAX));
   }
   return cv.merge(cv.VecMat.fromList(out));

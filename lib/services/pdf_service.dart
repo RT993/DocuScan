@@ -40,13 +40,13 @@ class PdfService {
     return pw.Builder(builder: (ctx) {
       final font = pw.Font.helvetica().getFont(ctx); // Latin only
       return pw.CustomPaint(painter: (canvas, size) {
-        canvas.setTextRenderingMode(PdfTextRenderingMode.invisible);
         for (final l in ocr.lines) {
           final text = _latin1(l.text);
           if (text.trim().isEmpty) continue;
           final size = l.box.height * pt * 0.85;
           final y = pageH - l.box.bottom * pt + l.box.height * pt * 0.2;
-          canvas.drawString(font, size, text, l.box.left * pt, y);
+          canvas.drawString(font, size, text, l.box.left * pt, y,
+              mode: PdfTextRenderingMode.invisible);
         }
       });
     });

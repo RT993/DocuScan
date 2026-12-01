@@ -1,6 +1,6 @@
 import 'dart:io';
 import 'dart:typed_data';
-import 'dart:ui' show decodeImageFromList;
+import 'dart:ui' as ui;
 
 import 'package:path/path.dart' as p;
 import 'package:uuid/uuid.dart';
@@ -97,8 +97,12 @@ class ScanPipeline {
   }
 
   Future<(int, int)> _size(String path) async {
-    final d = await decodeImageFromList(await File(path).readAsBytes());
-    return (d.width, d.height);
+    final codec = await ui.instantiateImageCodec(await File(path).readAsBytes());
+    final frame = await codec.getNextFrame();
+    final size = (frame.image.width, frame.image.height);
+    frame.image.dispose();
+    codec.dispose();
+    return size;
   }
 
   static String _safe(String s) =>

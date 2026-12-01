@@ -167,7 +167,7 @@ class _ScanScreenState extends State<ScanScreen> {
           children: [
             for (final p in list)
               Padding(
-                key: ValueKey('$p${_duplexPass}'),
+                key: ValueKey('$p$_duplexPass'),
                 padding: const EdgeInsets.all(4),
                 child: Stack(children: [
                   Image.file(File(p), height: 112, fit: BoxFit.cover),

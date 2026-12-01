@@ -15,6 +15,12 @@ Add after `flutter create`:
 - **Android** `AndroidManifest.xml`: `<uses-permission android:name="android.permission.CAMERA"/>`; minSdk 24+ (ML Kit / OpenCV).
 - **iOS** `Info.plist`: `NSCameraUsageDescription`, `NSPhotoLibraryUsageDescription`; iOS 15.5+ for ML Kit.
 
+## iOS build (GitHub Actions)
+Every push builds on a macOS runner (`.github/workflows/build.yml`) and uploads the `DocuScan-iOS` artifact:
+- `DocuScan-simulator.zip` — unzip and drag `Runner.app` onto a running iOS Simulator (needs a Mac with Xcode).
+- `DocuScan-unsigned.ipa` — **not installable as-is**. Apple requires signing: re-sign it with Sideloadly/AltStore (free Apple ID, 7-day validity) or build from Xcode with your own team.
+- Network scanning on iOS asks for **Local Network** permission on first use; allow it or scanners won't be found (manual IP still needs it).
+
 ## Feature map
 | Feature | Where |
 |---|---|
@@ -26,10 +32,11 @@ Add after `flutter create`:
 | PDF, searchable PDF, JPEG, PNG; share sheet (email, Drive, etc.) | `scan_pipeline.dart`, `home_screen.dart` |
 | AES-256 PDF password | `PdfService.protect` |
 | Folders, full-text search, reusable presets | `library_store.dart` |
+| Network scanner (eSCL/AirScan): flatbed, ADF, duplex; Bonjour discovery + manual IP | `lib/escl/`, `network_scanner_screen.dart` |
 
 ## Known limits / roadmap
 - **DPI is effective, not optical.** A phone camera can't add detail; 600 dpi helps only if the source has the pixels.
-- **No hardware ADF/duplex yet.** That needs a network-scanner client (eSCL/AirScan) — planned phase 2. Duplex today = scan fronts, flip stack, scan backs.
+- **ADF/duplex needs an eSCL/AirScan network scanner** (most modern Wi-Fi/Ethernet scanners and MFPs). USB-only or TWAIN/WIA scanners are not supported. Without one, duplex = scan fronts, flip stack, scan backs.
 - **OCR is Latin-script only** (ML Kit) and the invisible text layer uses Helvetica (Latin-1). CJK etc. needs another recogniser + embedded Unicode font.
 - **Digital signatures** (certificate-based) not implemented; password encryption only. Syncfusion's community license has revenue limits — swap if that matters.
 - **Cloud export** goes through the OS share sheet; direct Drive/Dropbox APIs not implemented.

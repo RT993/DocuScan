@@ -17,6 +17,7 @@ Add after `flutter create`:
 
 ## Web app (PWA) — `web/`
 No build step: static HTML/JS (OpenCV.js, Tesseract.js, jsPDF from a CDN). Works in iOS Safari — open it, then Share ▸ Add to Home Screen. Camera capture, auto-crop with draggable corners, cleanup, OCR (English + Italian), searchable PDF, presets, folders, search. **No network-scanner (eSCL) support** — browsers can't discover or call scanners on your LAN.
+**Live scanner (modelled on the iOS Files scanner):** tap *Scan document* for a full-screen camera with a yellow page outline; in Auto mode it captures when the page is held steady and re-arms when you move to the next page (Manual = shutter button). The review screen has Crop (drag corners), Filters (Color / Grayscale / Black & White / Photo), Rotate, Retake and Delete; *Save* processes and files everything. Needs a normal HTTPS page with camera access; inside the claude.ai preview the sandbox blocks the live camera, so use *Take one photo* / *Import* there.
 **Document only — remove background:** crops tightly to the page (edge detection, with a colour-based fallback), trims leftover table/shadow strips, and normalises lighting so paper turns clean white while ink keeps its colour. **Transparent background** (PNG export) turns the paper itself transparent — for signatures, stamps and logos. Presets: *Document only* and *Signature / stamp*.
 Run locally: `cd web && python3 -m http.server 8000`, then open http://localhost:8000.
 Claude.ai artifact build: `python3 scripts/build_artifact.py OUTDIR`.

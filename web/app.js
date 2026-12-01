@@ -2,6 +2,7 @@ import { loadCv, getCv, blobToCanvas, detectQuad, processPage, makeTransparent, 
 import { recognise } from './lib/ocr.js';
 import { buildPdf, interleaveDuplex } from './lib/pdf.js';
 import * as store from './lib/store.js';
+import { runScanner, filterSettings, applyRotation, FILTERS } from './lib/scanner.js';
 
 const $ = id => document.getElementById(id);
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random()));
@@ -45,8 +46,8 @@ $('preset').onchange = () => {
   const p = store.getPresets()[+$('preset').value];
   if (p) applySettings(p.s);
 };
-$('savePreset').onclick = () => {
-  const name = prompt('Preset name');
+$('savePreset').onclick = async () => {
+  const name = await askText('Preset name');
   if (!name?.trim()) return;
   const { password, ...s } = readSettings(); // never store passwords
   store.savePreset({ name: name.trim(), s });
@@ -60,6 +61,24 @@ function renderFolders() {
 }
 $('folder').onchange = () => { state.folder = $('folder').value; };
 
+// In-page replacements for prompt()/confirm(), which sandboxed pages cannot use.
+function dialogAsk(msg, { ok = 'OK', input = null } = {}) {
+  return new Promise(res => {
+    const dlg = $('askDlg'), inp = $('askIn');
+    $('askMsg').textContent = msg; $('askYes').textContent = ok;
+    inp.hidden = input === null; inp.value = input ?? '';
+    let settled = false;
+    const finish = v => { if (settled) return; settled = true; dlg.close(); res(v); };
+    $('askYes').onclick = () => finish(input === null ? true : inp.value);
+    $('askNo').onclick = () => finish(input === null ? false : null);
+    dlg.oncancel = () => finish(input === null ? false : null);
+    inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('askYes').click(); } };
+    dlg.showModal(); if (input !== null) inp.focus();
+  });
+}
+const ask = (msg, ok) => dialogAsk(msg, { ok });
+const askText = (msg, def = '') => dialogAsk(msg, { input: def });
+
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 // ------------------------------------------------------------------ pages
@@ -72,16 +91,14 @@ document.querySelectorAll('#side button').forEach(b => b.onclick = () => {
   renderPages();
 });
 
+async function makePage(blob, quadHint = null) {
+  const prev = await blobToCanvas(blob, 1000);
+  return { id: uid(), file: blob, quad: quadHint, thumb: prev.toDataURL('image/jpeg', 0.6), prevCanvas: prev, filter: null, rot: 0 };
+}
+
 async function addFiles(files) {
   const target = list();
-  for (const file of files) {
-    const page = { id: uid(), file, quad: null, thumb: '', prevCanvas: null };
-    const prev = await blobToCanvas(file, 1000);
-    page.prevCanvas = prev;
-    page.thumb = prev.toDataURL('image/jpeg', 0.6);
-    target.push(page);
-    renderPages();
-  }
+  for (const file of files) { target.push(await makePage(file)); renderPages(); }
   // Detect page edges in the background (OpenCV loads on first use).
   setStatus('Detecting page edges…');
   try {
@@ -91,6 +108,14 @@ async function addFiles(files) {
   } catch (e) { setStatus(e.message); }
   renderPages();
 }
+$('scanBtn').onclick = async () => {
+  setStatus('Opening camera…');
+  const res = await runScanner({ makePage, editCorners: openCrop, ask, getSettings: readSettings });
+  setStatus('');
+  if (res.error) { setStatus(res.error + ' Use “Take one photo” or “Import” instead.'); return; }
+  if (res.pages.length) { list().push(...res.pages); renderPages(); }
+  if (res.save && res.pages.length) $('go').click();
+};
 $('cam').onchange = async e => { const f = [...e.target.files]; e.target.value = ''; await addFiles(f); };
 $('imp').onchange = async e => { const f = [...e.target.files]; e.target.value = ''; await addFiles(f); };
 
@@ -101,7 +126,7 @@ function renderPages() {
   $('pages').innerHTML = L.map((p, i) => `
     <div class="pg" data-i="${i}">
       <img src="${p.thumb}" alt="page ${i + 1}">
-      <div class="tag">${i + 1}${p.quad ? ' · edges found' : p.quad === false ? ' · whole image' : ' · …'}</div>
+      <div class="tag">${i + 1}${p.quad ? ' · edges found' : p.quad === false ? ' · whole image' : ' · …'}${p.filter ? ' · ' + FILTERS[p.filter].label : ''}${p.rot ? ' · ↻' + p.rot : ''}</div>
       <div class="acts"><button data-a="left" aria-label="move left">◀</button><button data-a="crop" aria-label="adjust crop">✂</button><button data-a="right" aria-label="move right">▶</button><button data-a="del" aria-label="remove">✕</button></div>
     </div>`).join('');
 }
@@ -116,15 +141,17 @@ $('pages').onclick = e => {
 };
 
 // ------------------------------------------------------------ crop editor
-let cropPage = null, handles = [];
+let cropPage = null, handles = [], cropResolve = null;
 const cv2 = $('cropCv');
 function openCrop(p) {
   cropPage = p;
+  const done = new Promise(r => { cropResolve = r; });
   const c = p.prevCanvas;
   cv2.width = c.width; cv2.height = c.height;
   handles = (p.quad || [{ x: .05, y: .05 }, { x: .95, y: .05 }, { x: .95, y: .95 }, { x: .05, y: .95 }]).map(q => ({ ...q }));
   drawCrop();
   $('cropDlg').showModal();
+  return done;
 }
 function drawCrop() {
   const ctx = cv2.getContext('2d'), W = cv2.width, H = cv2.height;
@@ -157,6 +184,7 @@ $('cropDone').onclick = () => {
   cropPage.quad = orderCorners(handles);
   $('cropDlg').close(); renderPages();
 };
+$('cropDlg').addEventListener('close', () => { cropResolve?.(); cropResolve = null; });
 
 // ----------------------------------------------------------------- process
 function setStatus(t) { $('status').textContent = t; }
@@ -180,7 +208,7 @@ $('go').onclick = async () => {
       setStatus(`Page ${i + 1}/${pages.length}: cleaning up…`); setProgress(i / pages.length);
       await new Promise(r => setTimeout(r)); // let the UI paint
       const src = await blobToCanvas(p.file);
-      const r = processPage(cv, src, p.quad || null, s);
+      const r = applyRotation(processPage(cv, src, p.quad || null, filterSettings(s, p.filter)), p.rot || 0);
       src.width = src.height = 0; // free memory early (iOS)
       eff = Math.min(eff, r.effectiveDpi);
       if (r.notFound) missing.push(i + 1);
@@ -248,18 +276,18 @@ function renderLibrary() {
       <div class="acts"><button data-a="share">Share / save</button><button data-a="move">Move</button><button data-a="del">Delete</button></div>
     </div>`).join('') : '<p class="muted">Nothing here yet.</p>';
 }
-$('chips').onclick = e => {
+$('chips').onclick = async e => {
   const b = e.target.closest('button'); if (!b) return;
-  if (b.dataset.new) { const n = prompt('Folder name'); if (n?.trim()) { store.addFolder(n.trim()); renderFolders(); } }
+  if (b.dataset.new) { const n = await askText('Folder name'); if (n?.trim()) { store.addFolder(n.trim()); renderFolders(); } }
   else state.libFolder = b.dataset.f === 'All' ? null : b.dataset.f;
   renderLibrary();
 };
 $('docs').onclick = async e => {
   const b = e.target.closest('button'); if (!b) return;
   const d = state.docs.find(x => x.id === b.closest('.doc').dataset.id);
-  if (b.dataset.a === 'del' && confirm(`Delete "${d.title}"?`)) { await store.deleteDoc(d.id); state.docs = await store.allDocs(); renderLibrary(); }
+  if (b.dataset.a === 'del' && await ask(`Delete "${d.title}"?`, 'Delete')) { await store.deleteDoc(d.id); state.docs = await store.allDocs(); renderLibrary(); }
   if (b.dataset.a === 'move') {
-    const to = prompt('Move to folder:\n' + store.getFolders().join(', '), d.folder);
+    const to = await askText('Move to folder (' + store.getFolders().join(', ') + ')', d.folder);
     if (to?.trim()) { store.addFolder(to.trim()); d.folder = to.trim(); await store.putDoc(d); renderFolders(); renderLibrary(); }
   }
   if (b.dataset.a === 'share') await shareDoc(d);

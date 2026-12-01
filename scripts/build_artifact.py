@@ -34,7 +34,7 @@ body{{background:var(--bg);color:var(--fg)}}
 <script type="module" src="app.js"></script>
 ''')
 
-for f in ('pipeline', 'pdf', 'store'):
+for f in ('pipeline', 'pdf', 'store', 'scanner'):
     shutil.copy(web / 'lib' / f'{f}.js', out / 'lib' / f'{f}.js')
 
 ocr = (web / 'lib/ocr.js').read_text()

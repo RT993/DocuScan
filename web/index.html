@@ -64,8 +64,9 @@
   </div>
   <p id="sideHint" class="muted" hidden>Flip the whole stack and scan the backs. They are merged in the right order automatically.</p>
 
+  <button id="scanBtn" class="btn primary wide">📷 Scan document</button>
   <div class="row">
-    <label class="btn primary">📷 Take photo<input id="cam" type="file" accept="image/*" capture="environment" hidden></label>
+    <label class="btn">Take one photo<input id="cam" type="file" accept="image/*" capture="environment" hidden></label>
     <label class="btn">🖼 Import<input id="imp" type="file" accept="image/*" multiple hidden></label>
   </div>
   <p id="count" class="muted"></p>
@@ -90,6 +91,12 @@
     <button id="cropAuto" class="btn">Re-detect</button>
     <button id="cropDone" class="btn primary">Done</button>
   </div>
+</dialog>
+
+<dialog id="askDlg">
+  <p id="askMsg"></p>
+  <input id="askIn" hidden>
+  <div class="row"><button id="askNo" class="btn">Cancel</button><button id="askYes" class="btn primary">OK</button></div>
 </dialog>
 
 <script type="module" src="app.js"></script>

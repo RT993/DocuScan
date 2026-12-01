@@ -178,17 +178,38 @@ export function makeTransparent(canvas) {
   return canvas;
 }
 
-/** Finds the page outline. Returns 4 normalised (0..1) corners, or null. */
-export function detectQuad(cv, canvas) {
+/** Brightness difference between the inside and the outside of a quad (pixel coords). */
+function quadContrast(cv, gray, pts, T) {
+  const mask = T(cv.Mat.zeros(gray.rows, gray.cols, cv.CV_8UC1));
+  const poly = T(cv.matFromArray(4, 1, cv.CV_32SC2, pts.flatMap(p => [Math.round(p.x), Math.round(p.y)])));
+  const pv = T(new cv.MatVector()); pv.push_back(poly);
+  cv.fillPoly(mask, pv, new cv.Scalar(255));
+  const inv = T(new cv.Mat()); cv.bitwise_not(mask, inv);
+  const inside = cv.mean(gray, mask)[0];
+  const outside = cv.countNonZero(inv) > gray.rows * gray.cols * 0.02 ? cv.mean(gray, inv)[0] : inside;
+  return Math.abs(inside - outside);
+}
+
+/**
+ * Finds the page outline. Returns 4 normalised (0..1) corners, or null.
+ * Rejects blank/featureless frames, outlines that fill the whole frame, and
+ * regions that do not stand out from their surroundings (opts.minContrast).
+ */
+export function detectQuad(cv, canvas, opts = {}) {
   const mats = [];
   const T = m => (mats.push(m), m);
   try {
     const src = T(cv.imread(canvas));
-    const H = 600, W = Math.round(src.cols * H / src.rows);
+    const H = opts.height || 600, W = Math.round(src.cols * H / src.rows);
     const small = T(new cv.Mat());
     cv.resize(src, small, new cv.Size(W, H), 0, 0, cv.INTER_AREA);
     const gray = T(new cv.Mat());
     cv.cvtColor(small, gray, cv.COLOR_RGBA2GRAY);
+
+    const mean = T(new cv.Mat()), std = T(new cv.Mat());
+    cv.meanStdDev(gray, mean, std);
+    if (std.data64F[0] < 7) return null; // blank wall / empty desk: nothing to find
+
     const blur = T(new cv.Mat());
     cv.GaussianBlur(gray, blur, new cv.Size(5, 5), 0);
 
@@ -202,31 +223,30 @@ export function detectQuad(cv, canvas) {
     cv.threshold(blur, otsu, 0, 255, cv.THRESH_BINARY + cv.THRESH_OTSU);
     candidates.push(otsu);
 
-    const minArea = W * H * 0.2;
+    const minArea = W * H * 0.2, maxArea = W * H * 0.97, minContrast = opts.minContrast ?? 10;
     for (const img of candidates) {
       const contours = T(new cv.MatVector());
       const hier = T(new cv.Mat());
       cv.findContours(img, contours, hier, cv.RETR_LIST, cv.CHAIN_APPROX_SIMPLE);
-      let best = null, bestArea = 0;
+      const found = [];
       for (let i = 0; i < contours.size(); i++) {
         const c = contours.get(i);
         const approx = new cv.Mat();
         cv.approxPolyDP(c, approx, 0.02 * cv.arcLength(c, true), true);
         const area = cv.contourArea(approx);
-        if (approx.rows === 4 && area > minArea && area < W * H * 0.995 && area > bestArea) {
-          best?.delete();
-          best = approx; bestArea = area;
-        } else approx.delete();
-        c.delete();
+        if (approx.rows === 4 && area > minArea && area < maxArea) {
+          const d = approx.data32S;
+          found.push({ area, px: [0, 1, 2, 3].map(j => ({ x: d[j * 2], y: d[j * 2 + 1] })) });
+        }
+        approx.delete(); c.delete();
       }
-      if (best) {
-        const d = best.data32S;
-        const pts = [0, 1, 2, 3].map(i => ({ x: d[i * 2] / W, y: d[i * 2 + 1] / H }));
-        best.delete();
-        return orderCorners(pts);
+      found.sort((x, y) => y.area - x.area);
+      for (const f of found) {
+        if (quadContrast(cv, gray, f.px, T) < minContrast) continue;
+        return orderCorners(f.px.map(p => ({ x: p.x / W, y: p.y / H })));
       }
     }
-    return segmentQuad(cv, small, T);
+    return opts.segment === false ? null : segmentQuad(cv, small, T);
   } finally { mats.forEach(m => m.delete()); }
 }
 
@@ -255,7 +275,7 @@ export function processPage(cv, srcCanvas, quad, s) {
         const out = T(new cv.Mat());
         cv.warpPerspective(img, out, M, new cv.Size(w, h), cv.INTER_LINEAR, cv.BORDER_REPLICATE, new cv.Scalar());
         img = out;
-        if (s.docOnly) { const t = trimBorder(cv, img); T(t); img = t; }
+        const t = trimBorder(cv, img); T(t); img = t; // drop leftover table/shadow strips
       }
     } else if (s.docOnly) notFound = true;
 

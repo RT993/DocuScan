@@ -223,7 +223,7 @@ export function detectQuad(cv, canvas, opts = {}) {
     cv.threshold(blur, otsu, 0, 255, cv.THRESH_BINARY + cv.THRESH_OTSU);
     candidates.push(otsu);
 
-    const minArea = W * H * 0.2, maxArea = W * H * 0.97, minContrast = opts.minContrast ?? 10;
+    const minArea = W * H * (opts.minArea ?? 0.2), maxArea = W * H * 0.97, minContrast = opts.minContrast ?? 10;
     for (const img of candidates) {
       const contours = T(new cv.MatVector());
       const hier = T(new cv.Mat());
@@ -347,4 +347,52 @@ export function processPage(cv, srcCanvas, quad, s) {
     // Mats pushed after reassignments are all tracked; double-delete guarded below.
     for (const m of mats) { try { if (!m.isDeleted()) m.delete(); } catch { /* already freed */ } }
   }
+}
+
+/**
+ * Frame quality for the live scanner and for flagging poor captures.
+ * quad: normalised corners or null (then the whole frame is measured).
+ * Returns { focus, bright, contrast, glare, area, cutoff }:
+ *  focus    edge sharpness relative to contrast (higher = sharper); comparable between frames of one scene
+ *  bright   mean grey level inside the page (0-255)
+ *  glare    share of page pixels that are blown out (>= 250) while the page itself is not that bright
+ *  area     page area as a share of the frame; cutoff: a corner touches the frame edge
+ */
+export function frameQuality(cv, canvas, quad) {
+  const mats = [];
+  const T = m => (mats.push(m), m);
+  try {
+    const src = T(cv.imread(canvas));
+    const gray = T(new cv.Mat());
+    cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY);
+    const W = gray.cols, H = gray.rows;
+    let mask = null, area = 1, cutoff = false;
+    if (quad) {
+      // shrink 4% towards the centre so page borders do not skew the measurement
+      const cx = quad.reduce((t, p) => t + p.x, 0) / 4, cy = quad.reduce((t, p) => t + p.y, 0) / 4;
+      const px = quad.map(p => ({ x: Math.round((cx + (p.x - cx) * 0.96) * W), y: Math.round((cy + (p.y - cy) * 0.96) * H) }));
+      mask = T(cv.Mat.zeros(H, W, cv.CV_8UC1));
+      const poly = T(cv.matFromArray(4, 1, cv.CV_32SC2, px.flatMap(p => [p.x, p.y])));
+      const pv = T(new cv.MatVector()); pv.push_back(poly);
+      cv.fillPoly(mask, pv, new cv.Scalar(255));
+      area = quad.reduce((t, p, i) => { const n = quad[(i + 1) % 4]; return t + (p.x * n.y - n.x * p.y); }, 0);
+      area = Math.abs(area) / 2;
+      cutoff = quad.some(p => p.x < 0.012 || p.x > 0.988 || p.y < 0.012 || p.y > 0.988);
+    }
+    const blur = T(new cv.Mat());
+    cv.GaussianBlur(gray, blur, new cv.Size(3, 3), 0); // ignore sensor noise
+    const lap = T(new cv.Mat());
+    cv.Laplacian(blur, lap, cv.CV_64F);
+    const lm = T(new cv.Mat()), ls = T(new cv.Mat());
+    cv.meanStdDev(lap, lm, ls, mask || new cv.Mat());
+    const gm = T(new cv.Mat()), gs = T(new cv.Mat());
+    cv.meanStdDev(gray, gm, gs, mask || new cv.Mat());
+    const bright = gm.data64F[0], contrast = gs.data64F[0], lapStd = ls.data64F[0];
+    const hot = T(new cv.Mat());
+    cv.threshold(gray, hot, 249, 255, cv.THRESH_BINARY);
+    if (mask) cv.bitwise_and(hot, mask, hot);
+    const total = mask ? cv.countNonZero(mask) : W * H;
+    const glare = bright < 235 ? cv.countNonZero(hot) / Math.max(1, total) : 0;
+    return { focus: lapStd / (contrast + 5), bright, contrast, glare, area, cutoff };
+  } finally { mats.forEach(m => { try { m.delete(); } catch { /* freed */ } }); }
 }

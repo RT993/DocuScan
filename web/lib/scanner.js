@@ -2,7 +2,7 @@
 // camera view with a yellow page outline, auto-capture when the page is held
 // steady (or manual shutter), then a review screen with Crop / Filter /
 // Rotate / Retake / Delete, and Save.
-import { loadCv, getCv, detectQuad, processPage, orderCorners } from './pipeline.js';
+import { loadCv, getCv, detectQuad, frameQuality, processPage, orderCorners } from './pipeline.js';
 
 export const FILTERS = {
   color: { label: 'Color', s: { colorMode: 'color', shadows: true, whiten: false, docOnly: false } },
@@ -32,6 +32,25 @@ export function applyRotation(r, deg) {
   r.ocrCanvas = same ? r.canvas : rotateCanvas(r.ocrCanvas, deg);
   r.width = r.canvas.width; r.height = r.canvas.height;
   return r;
+}
+
+// Quality thresholds, tuned on controlled synthetic frames (sharp ~0.40, blurred <= 0.13; paper ~210 bright).
+// They are starting points: real cameras and papers will need tuning.
+export const QUALITY = { blur: 0.2, blurMinContrast: 15, dark: 100, glare: 0.08, closeArea: 0.22 };
+
+/** What is wrong with this frame, if anything. fq = frameQuality() result. */
+export function assess(fq) {
+  if (fq.area < QUALITY.closeArea) return { id: 'close', text: 'Move closer' };
+  if (fq.cutoff) return { id: 'cutoff', text: 'Fit the whole page in view' };
+  if (fq.bright < QUALITY.dark) return { id: 'dark', text: 'Too dark — add light' };
+  if (fq.glare > QUALITY.glare) return { id: 'glare', text: 'Glare — tilt the page' };
+  if (fq.contrast >= QUALITY.blurMinContrast && fq.focus < QUALITY.blur) return { id: 'blur', text: 'Too blurry — hold steady' };
+  return null;
+}
+/** Problems worth flagging on a page that was already captured. */
+export function pageWarning(fq) {
+  const a = assess({ ...fq, area: 1, cutoff: false });
+  return a ? { blur: 'looks blurry', dark: 'looks too dark', glare: 'has glare' }[a.id] || null : null;
 }
 
 const dist = (a, b) => Math.max(...a.map((p, i) => Math.hypot(p.x - b[i].x, p.y - b[i].y)));
@@ -71,6 +90,7 @@ export async function runScanner(deps) {
 
   let stream = null, wake = null, timer = null, closed = false;
   const pages = [];
+  root.__pages = pages; // exposed for tests
   let auto = true, cur = null, stable = 0, miss = 0, armed = true, capturing = false, retakeAt = -1;
   let capturedQuad = null, busy = false;
 
@@ -115,36 +135,50 @@ export async function runScanner(deps) {
     cur.forEach((p, i) => (i ? g.lineTo : g.moveTo).call(g, f.x + p.x * f.w, f.y + p.y * f.h));
     g.closePath();
     const ready = Math.min(1, stable / 6);
-    g.fillStyle = `rgba(255,204,0,${0.18 + 0.2 * ready})`; g.fill();
-    g.lineWidth = 3; g.strokeStyle = '#ffcc00'; g.lineJoin = 'round'; g.stroke();
+    const col = issue ? '255,149,0' : '255,204,0';
+    g.fillStyle = `rgba(${col},${0.18 + 0.2 * ready})`; g.fill();
+    g.lineWidth = 3; g.strokeStyle = `rgb(${col})`; g.lineJoin = 'round'; g.stroke();
   }
 
   // ---- detection loop ---------------------------------------------------
-  const small = document.createElement('canvas');
+  const mid = document.createElement('canvas');
+  let issue = null, hintTimer = null;
+  const say = (t, ms = 0) => { hint.textContent = t; if (ms) { clearTimeout(hintTimer); hintTimer = setTimeout(() => { hintTimer = null; }, ms); } };
+  function grabMid(src, sw, sh) {
+    const H = 640; mid.height = H; mid.width = Math.round(H * sw / sh);
+    mid.getContext('2d').drawImage(src, 0, 0, mid.width, mid.height);
+  }
   function tick() {
     if (closed) return;
     timer = setTimeout(tick, 160);
     if (busy || capturing || !video.videoWidth) return;
-    const vw = video.videoWidth, vh = video.videoHeight, H = 360;
-    small.width = Math.round(H * vw / vh); small.height = H;
-    small.getContext('2d').drawImage(video, 0, 0, small.width, small.height);
-    let q = null;
-    try { q = detectQuad(getCv(), small, { height: H, segment: false, minContrast: 16 }); } catch { /* skip frame */ }
-    if (q && area(q) < 0.15) q = null;
+    grabMid(video, video.videoWidth, video.videoHeight);
+    let q = null, fq = null;
+    try {
+      q = detectQuad(getCv(), mid, { height: 360, segment: false, minContrast: 16, minArea: 0.08 });
+      if (q) fq = frameQuality(getCv(), mid, q);
+    } catch { /* skip frame */ }
 
     if (!q) {
-      miss++;
+      miss++; issue = null;
       if (miss >= 3) { cur = null; stable = 0; }
       if (!armed && miss >= 4) armed = true; // page removed: ready for the next one
-      hint.textContent = pages.length ? 'Move to the next page' : 'Looking for a document…';
+      if (!hintTimer) say(pages.length ? 'Move to the next page' : 'Looking for a document…');
     } else {
       miss = 0;
       stable = cur && dist(cur, q) < 0.03 ? stable + 1 : 0;
       cur = cur && dist(cur, q) < 0.2 ? cur.map((p, i) => ({ x: p.x * 0.4 + q[i].x * 0.6, y: p.y * 0.4 + q[i].y * 0.6 })) : q;
       if (!armed && capturedQuad && dist(capturedQuad, q) > 0.15) armed = true;
-      hint.textContent = auto ? (armed ? 'Hold steady' : 'Move to the next page') : 'Tap the shutter';
-      if (auto && armed && stable >= 6) capture();
+      issue = assess(fq);
+      if (!hintTimer) {
+        if (issue) say(issue.text);
+        else say(auto ? (armed ? 'Hold steady' : 'Move to the next page') : 'Tap the shutter');
+      }
+      root.classList.toggle('bad', !!issue);
+      if (issue?.id === 'dark' && !$('[data-a=torch]').hidden && !$('[data-a=torch]').classList.contains('on')) say('Too dark — turn on the light');
+      if (auto && armed && !issue && stable >= 6) capture();
     }
+    if (!q) root.classList.remove('bad');
     draw();
   }
   tick();
@@ -154,24 +188,36 @@ export async function runScanner(deps) {
     if (capturing || closed) return;
     capturing = true;
     try {
-      const c = document.createElement('canvas');
-      c.width = video.videoWidth; c.height = video.videoHeight;
-      c.getContext('2d').drawImage(video, 0, 0);
       const hintQuad = cur ? orderCorners(cur) : null;
       $('.flash').classList.add('go'); setTimeout(() => $('.flash').classList.remove('go'), 220);
-      const blob = await toBlob(c, 'image/jpeg', 0.92);
-      c.width = c.height = 0;
+      // Burst of 3 frames ~80 ms apart; keep the sharpest (hand shake varies frame to frame).
+      let best = null, bestFocus = -1, bestFq = null;
+      for (let k = 0; k < 3 && !closed; k++) {
+        const c = document.createElement('canvas');
+        c.width = video.videoWidth; c.height = video.videoHeight;
+        c.getContext('2d').drawImage(video, 0, 0);
+        let fq = null;
+        try { grabMid(c, c.width, c.height); fq = frameQuality(getCv(), mid, hintQuad); } catch { /* keep going */ }
+        const f = fq ? fq.focus : 0;
+        if (f > bestFocus) { if (best) best.width = best.height = 0; best = c; bestFocus = f; bestFq = fq; } else c.width = c.height = 0;
+        if (k < 2) await new Promise(r => setTimeout(r, 80));
+      }
+      if (!best) return;
+      const blob = await toBlob(best, 'image/jpeg', 0.92);
+      best.width = best.height = 0;
       const page = await deps.makePage(blob, hintQuad);
+      page.warn = bestFq ? pageWarning(bestFq) : null;
       if (retakeAt >= 0 && pages[retakeAt]) { pages[retakeAt] = page; retakeAt = -1; } else pages.push(page);
       capturedQuad = hintQuad; armed = false; stable = 0;
       updateBar();
+      if (page.warn) say(`Page ${pages.indexOf(page) + 1} ${page.warn}. Tap the thumbnail to review.`, 3500);
     } finally { capturing = false; }
   }
 
   function updateBar() {
     const n = pages.length;
     $('.thumb').hidden = $('.save').hidden = n === 0;
-    if (n) { $('.thumb img').src = pages[n - 1].thumb; $('.thumb b').textContent = n; }
+    if (n) { $('.thumb img').src = pages[n - 1].thumb; $('.thumb b').textContent = n; $('.thumb').classList.toggle('warn', !!pages[n - 1].warn); }
   }
 
   // ---- controls --------------------------------------------------------
@@ -196,6 +242,7 @@ export async function runScanner(deps) {
       const rv = el(`
 <div class="scn rev" role="dialog" aria-label="Review scans">
   <div class="top"><button class="pill" data-r="retake">Retake</button><span class="cnt"></span><button class="pill save" data-r="done">Done</button></div>
+  <div class="note" hidden></div>
   <div class="stage"><button class="nav l" data-r="prev" aria-label="Previous page">‹</button><div class="pv"></div><button class="nav r" data-r="next" aria-label="Next page">›</button></div>
   <div class="strip"></div>
   <div class="filters" hidden></div>
@@ -215,7 +262,8 @@ export async function runScanner(deps) {
         i = Math.max(0, Math.min(i, pages.length - 1));
         const p = pages[i], my = ++token;
         q('.cnt').textContent = `${i + 1} of ${pages.length}`;
-        q('.strip').innerHTML = pages.map((x, k) => `<img src="${x.thumb}" class="${k === i ? 'cur' : ''}" data-k="${k}" alt="page ${k + 1}">`).join('');
+        q('.strip').innerHTML = pages.map((x, k) => `<img src="${x.thumb}" class="${k === i ? 'cur' : ''}${x.warn ? ' warn' : ''}" data-k="${k}" alt="page ${k + 1}${x.warn ? ' (' + x.warn + ')' : ''}">`).join('');
+        const nt = q('.note'); nt.hidden = !p.warn; nt.textContent = p.warn ? `This page ${p.warn}. Tap Retake to scan it again.` : '';
         q('.filters').innerHTML = Object.entries(FILTERS).map(([k, f]) => `<button data-f="${k}" class="${(p.filter || 'auto') === k ? 'on' : ''}">${f.label}</button>`).join('');
         const pv = q('.pv'); pv.classList.add('loading');
         await new Promise(r => setTimeout(r, 20));

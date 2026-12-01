@@ -90,3 +90,9 @@ dialog::backdrop{background:#0008}
 .inline select,.inline input{flex:1;min-width:0}
 .btn.icon{margin:4px 0 0;padding:9px 14px;line-height:1.2}
 .btn.icon.on{background:#c62828;color:#fff;border-color:#c62828}
+
+.scn.bad .hint{color:#ffb74d}
+.scn .thumb.warn{border-color:#ff9500}
+.scn .thumb.warn::after{content:"!";position:absolute;left:-8px;top:-8px;background:#ff9500;color:#111;border-radius:11px;min-width:22px;height:22px;line-height:22px;font-size:14px;font-weight:700;text-align:center}
+.scn.rev .note{margin:0 14px;padding:8px 12px;border-radius:10px;background:#3a2a10;color:#ffcc80;font-size:14px}
+.scn.rev .strip img.warn{border-color:#ff9500}

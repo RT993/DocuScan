@@ -17,7 +17,9 @@ Add after `flutter create`:
 
 ## Web app (PWA) — `web/`
 No build step: static HTML/JS (OpenCV.js, Tesseract.js, jsPDF from a CDN). Works in iOS Safari — open it, then Share ▸ Add to Home Screen. Camera capture, auto-crop with draggable corners, cleanup, OCR (English + Italian), searchable PDF, presets, folders, search. **No network-scanner (eSCL) support** — browsers can't discover or call scanners on your LAN.
+**Document only — remove background:** crops tightly to the page (edge detection, with a colour-based fallback), trims leftover table/shadow strips, and normalises lighting so paper turns clean white while ink keeps its colour. **Transparent background** (PNG export) turns the paper itself transparent — for signatures, stamps and logos. Presets: *Document only* and *Signature / stamp*.
 Run locally: `cd web && python3 -m http.server 8000`, then open http://localhost:8000.
+Claude.ai artifact build: `python3 scripts/build_artifact.py OUTDIR`.
 Hosting: `.github/workflows/pages.yml` publishes `web/` with GitHub Pages once it is on `main` (Settings ▸ Pages ▸ Source: GitHub Actions).
 Limits: PDF password is RC4-128 (jsPDF); iOS caps canvas size, so 600 dpi A4 is reduced automatically (the app tells you); Tesseract can drop small accents on tiny print.
 

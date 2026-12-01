@@ -46,6 +46,9 @@
         <select id="lang"><option value="eng+ita">English + Italian</option><option value="eng">English</option><option value="ita">Italian</option></select></label>
       <label>JPEG quality <input id="quality" type="number" min="40" max="100" value="85"></label>
     </div>
+    <label class="check"><input type="checkbox" id="docOnly"> Document only &mdash; remove background</label>
+    <small class="muted">Crops to the page, cuts away table, hands and shadows, and turns the paper clean white. Works best on a contrasting surface.</small>
+    <label class="check"><input type="checkbox" id="transparent"> Transparent background <span class="muted">&nbsp;(PNG export only &mdash; for signatures, stamps, logos)</span></label>
     <label class="check"><input type="checkbox" id="autoCrop" checked> Auto-crop &amp; flatten</label>
     <label class="check"><input type="checkbox" id="shadows" checked> Remove shadows</label>
     <label class="check"><input type="checkbox" id="whiten"> Whiten background</label>

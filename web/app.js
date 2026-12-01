@@ -1,4 +1,4 @@
-import { loadCv, getCv, blobToCanvas, detectQuad, processPage, orderCorners } from './lib/pipeline.js';
+import { loadCv, getCv, blobToCanvas, detectQuad, processPage, makeTransparent, orderCorners } from './lib/pipeline.js';
 import { recognise } from './lib/ocr.js';
 import { buildPdf, interleaveDuplex } from './lib/pdf.js';
 import * as store from './lib/store.js';
@@ -14,7 +14,7 @@ const list = () => (state.side === 'front' ? state.fronts : state.backs);
 
 // ---------------------------------------------------------------- settings
 const FIELDS = ['dpi', 'colorMode', 'paper', 'format', 'lang', 'quality'];
-const CHECKS = { autoCrop: 'autoCrop', shadows: 'shadows', whiten: 'whiten', runOcr: 'runOcr' };
+const CHECKS = { autoCrop: 'autoCrop', shadows: 'shadows', whiten: 'whiten', runOcr: 'runOcr', docOnly: 'docOnly', transparent: 'transparent' };
 
 function readSettings() {
   const s = {};
@@ -174,6 +174,7 @@ $('go').onclick = async () => {
     await loadCv(); const cv = getCv();
     const out = [];
     let texts = [], eff = s.dpi;
+    const missing = [];
     for (let i = 0; i < pages.length; i++) {
       const p = pages[i];
       setStatus(`Page ${i + 1}/${pages.length}: cleaning up…`); setProgress(i / pages.length);
@@ -182,9 +183,7 @@ $('go').onclick = async () => {
       const r = processPage(cv, src, p.quad || null, s);
       src.width = src.height = 0; // free memory early (iOS)
       eff = Math.min(eff, r.effectiveDpi);
-      const lossless = s.colorMode === 'bw' || s.format === 'png';
-      const mime = lossless ? 'image/png' : 'image/jpeg';
-      const blob = await new Promise(res => r.canvas.toBlob(res, mime, s.quality / 100));
+      if (r.notFound) missing.push(i + 1);
       let ocr = null;
       if (s.runOcr) {
         setStatus(`Page ${i + 1}/${pages.length}: reading text…`);
@@ -194,6 +193,11 @@ $('go').onclick = async () => {
         });
         texts.push(ocr.text);
       }
+      const transparent = s.transparent && s.format === 'png';
+      if (transparent) makeTransparent(r.canvas);
+      const lossless = transparent || s.colorMode === 'bw' || s.format === 'png';
+      const mime = lossless ? 'image/png' : 'image/jpeg';
+      const blob = await new Promise(res => r.canvas.toBlob(res, mime, s.quality / 100));
       out.push({ blob, mime, width: r.width, height: r.height, ocr });
       r.canvas.width = r.canvas.height = 0; r.ocrCanvas.width = r.ocrCanvas.height = 0;
     }
@@ -212,7 +216,8 @@ $('go').onclick = async () => {
     state.fronts = []; state.backs = []; state.side = 'front';
     document.querySelectorAll('#side button').forEach(x => x.classList.toggle('on', x.dataset.side === 'front'));
     renderPages();
-    setStatus(eff < s.dpi ? `Saved. Resolution reduced to ${eff} dpi to fit this device's image-size limit.` : 'Saved to Library.');
+    const warn = missing.length ? ` Couldn't find the document edges on page ${missing.join(', ')}: tap ✂ on the page and drag the corners, or retake it on a contrasting surface.` : '';
+    setStatus(warn ? 'Saved.' + warn : eff < s.dpi ? `Saved. Resolution reduced to ${eff} dpi to fit this device's image-size limit.` : 'Saved to Library.');
     setProgress(null);
     await showLibrary();
   } catch (e) {

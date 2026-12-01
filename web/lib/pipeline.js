@@ -54,6 +54,130 @@ export function orderCorners(p) {
   return [bySum[0], byDiff[0], bySum[3], byDiff[3]];
 }
 
+
+/** Page outline by colour: everything unlike the surroundings (border ring) is the document. */
+export function segmentQuad(cv, small, T) {
+  const W = small.cols, H = small.rows;
+  const rgb = T(new cv.Mat());
+  cv.cvtColor(small, rgb, cv.COLOR_RGBA2RGB);
+  const d = rgb.data, b = Math.max(4, Math.round(Math.min(W, H) * 0.03));
+  const ch = [[], [], []];
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    if (x < b || y < b || x >= W - b || y >= H - b) { const i = (y * W + x) * 3; ch[0].push(d[i]); ch[1].push(d[i + 1]); ch[2].push(d[i + 2]); }
+  }
+  const med = a => { a.sort((p, q) => p - q); return a[a.length >> 1]; };
+  const bg = ch.map(med);
+  const dist = T(new cv.Mat(H, W, cv.CV_8UC1));
+  const o = dist.data;
+  for (let i = 0; i < W * H; i++) {
+    o[i] = Math.min(255, Math.round(Math.hypot(d[i * 3] - bg[0], d[i * 3 + 1] - bg[1], d[i * 3 + 2] - bg[2])));
+  }
+  const blur = T(new cv.Mat());
+  cv.GaussianBlur(dist, blur, new cv.Size(9, 9), 0);
+  const mask = T(new cv.Mat());
+  const thr = cv.threshold(blur, mask, 0, 255, cv.THRESH_BINARY + cv.THRESH_OTSU);
+  if (typeof thr === 'number' && thr < 18) return null; // no contrast with the surroundings
+  const k = T(cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(15, 15)));
+  cv.morphologyEx(mask, mask, cv.MORPH_CLOSE, k);
+  cv.morphologyEx(mask, mask, cv.MORPH_OPEN, k);
+  const contours = T(new cv.MatVector()), hier = T(new cv.Mat());
+  cv.findContours(mask, contours, hier, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
+  let best = null, bestArea = 0;
+  for (let i = 0; i < contours.size(); i++) {
+    const c = contours.get(i), a = cv.contourArea(c);
+    if (a > bestArea) { best?.delete(); best = c; bestArea = a; } else c.delete();
+  }
+  try {
+    if (!best || bestArea < W * H * 0.2 || bestArea > W * H * 0.97) return null;
+    const approx = new cv.Mat();
+    cv.approxPolyDP(best, approx, 0.03 * cv.arcLength(best, true), true);
+    let pts;
+    if (approx.rows === 4) { const dd = approx.data32S; pts = [0, 1, 2, 3].map(i => ({ x: dd[i * 2] / W, y: dd[i * 2 + 1] / H })); }
+    else {
+      const r = cv.minAreaRect(best);
+      pts = cv.RotatedRect.points(r).map(p => ({ x: Math.min(1, Math.max(0, p.x / W)), y: Math.min(1, Math.max(0, p.y / H)) }));
+    }
+    approx.delete();
+    return orderCorners(pts);
+  } finally { best?.delete(); }
+}
+
+/** Removes leftover dark strips (table, shadow) along the edges of a warped page. */
+function trimBorder(cv, m) {
+  const g = new cv.Mat();
+  cv.cvtColor(m, g, m.channels() === 4 ? cv.COLOR_RGBA2GRAY : cv.COLOR_RGB2GRAY);
+  const W = g.cols, H = g.rows, d = g.data;
+  let ref = 0, n = 0;
+  for (let y = Math.floor(H * 0.25); y < H * 0.75; y += 4) for (let x = Math.floor(W * 0.25); x < W * 0.75; x += 4) { ref += d[y * W + x]; n++; }
+  ref /= Math.max(1, n);
+  const rowMean = y => { let t = 0; for (let x = 0; x < W; x += 2) t += d[y * W + x]; return t / Math.ceil(W / 2); };
+  const colMean = x => { let t = 0; for (let y = 0; y < H; y += 2) t += d[y * W + x]; return t / Math.ceil(H / 2); };
+  const limit = Math.round(Math.min(W, H) * 0.08), dark = 0.72 * ref;
+  let top = 0, bottom = H - 1, left = 0, right = W - 1;
+  while (top < limit && rowMean(top) < dark) top++;
+  while (H - 1 - bottom < limit && rowMean(bottom) < dark) bottom--;
+  while (left < limit && colMean(left) < dark) left++;
+  while (W - 1 - right < limit && colMean(right) < dark) right--;
+  g.delete();
+  const pad = top || left || H - 1 - bottom || W - 1 - right ? 2 : 0; // tiny extra inset only when something was trimmed
+  const rect = new cv.Rect(left + pad, top + pad, Math.max(10, right - left + 1 - 2 * pad), Math.max(10, bottom - top + 1 - 2 * pad));
+  if (rect.x + rect.width > W || rect.y + rect.height > H) return m.clone();
+  const roi = m.roi(rect), out = roi.clone();
+  roi.delete();
+  return out;
+}
+
+/**
+ * Background removal by illumination normalisation: divide by an estimate of
+ * the paper's brightness so paper becomes uniform white while ink keeps its
+ * colour. (Better than a threshold: keeps stamps, logos and light pencil.)
+ */
+function normalizeBackground(cv, m, T) {
+  const planes = T(new cv.MatVector());
+  cv.split(m, planes);
+  const outs = T(new cv.MatVector());
+  const f = 4; // estimate the paper on a 1/4 size copy: fast, and ink strokes vanish
+  for (let i = 0; i < planes.size(); i++) {
+    const p = planes.get(i);
+    const small = new cv.Mat(), bg = new cv.Mat(), up = new cv.Mat(), out = new cv.Mat();
+    cv.resize(p, small, new cv.Size(Math.max(8, Math.round(p.cols / f)), Math.max(8, Math.round(p.rows / f))), 0, 0, cv.INTER_AREA);
+    const kk = Math.max(3, Math.round(Math.min(small.cols, small.rows) / 60) | 1);
+    const kern = cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(kk, kk));
+    cv.dilate(small, small, kern); // wipes out dark ink
+    const mk = Math.max(5, Math.round(Math.min(small.cols, small.rows) / 12) | 1);
+    cv.medianBlur(small, bg, mk);
+    cv.resize(bg, up, new cv.Size(p.cols, p.rows), 0, 0, cv.INTER_LINEAR);
+    cv.divide(p, up, out, 255, -1);
+    outs.push_back(out);
+    [p, small, bg, up, out, kern].forEach(x => x.delete());
+  }
+  const merged = T(new cv.Mat());
+  cv.merge(outs, merged);
+  // levels: anything brighter than ~228 becomes pure white, deep ink stays dark
+  const lv = T(new cv.Mat());
+  cv.convertScaleAbs(merged, lv, 255 / (228 - 30), -30 * 255 / (228 - 30));
+  return lv;
+}
+
+/** Turns paper white into transparency (signatures, stamps, logos). Ink colour is kept. */
+export function makeTransparent(canvas) {
+  const ctx = canvas.getContext('2d');
+  const id = ctx.getImageData(0, 0, canvas.width, canvas.height), d = id.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const r = d[i], g = d[i + 1], b = d[i + 2];
+    let a = 255 - Math.min(r, g, b);
+    a = a < 14 ? 0 : Math.min(255, Math.round((a - 14) * 255 / (255 - 14)));
+    if (a === 0) { d[i + 3] = 0; continue; }
+    const k = a / 255; // un-blend ink from white paper
+    d[i] = Math.max(0, Math.min(255, Math.round(255 - (255 - r) / k)));
+    d[i + 1] = Math.max(0, Math.min(255, Math.round(255 - (255 - g) / k)));
+    d[i + 2] = Math.max(0, Math.min(255, Math.round(255 - (255 - b) / k)));
+    d[i + 3] = a;
+  }
+  ctx.putImageData(id, 0, 0);
+  return canvas;
+}
+
 /** Finds the page outline. Returns 4 normalised (0..1) corners, or null. */
 export function detectQuad(cv, canvas) {
   const mats = [];
@@ -102,14 +226,14 @@ export function detectQuad(cv, canvas) {
         return orderCorners(pts);
       }
     }
-    return null;
+    return segmentQuad(cv, small, T);
   } finally { mats.forEach(m => m.delete()); }
 }
 
 /**
  * Full processing of one page.
  * @param quad normalised corners or null; s = settings
- * @returns {canvas, ocrCanvas, width, height, effectiveDpi}
+ * @returns {canvas, ocrCanvas, width, height, effectiveDpi, notFound}
  */
 export function processPage(cv, srcCanvas, quad, s) {
   const mats = [];
@@ -117,7 +241,8 @@ export function processPage(cv, srcCanvas, quad, s) {
   try {
     let img = T(cv.imread(srcCanvas)); // RGBA
 
-    if (s.autoCrop && quad) {
+    let notFound = false;
+    if ((s.autoCrop || s.docOnly) && quad) {
       const W = img.cols, H = img.rows;
       const q = quad.map(p => ({ x: p.x * W, y: p.y * H }));
       const d = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -130,8 +255,9 @@ export function processPage(cv, srcCanvas, quad, s) {
         const out = T(new cv.Mat());
         cv.warpPerspective(img, out, M, new cv.Size(w, h), cv.INTER_LINEAR, cv.BORDER_REPLICATE, new cv.Scalar());
         img = out;
+        if (s.docOnly) { const t = trimBorder(cv, img); T(t); img = t; }
       }
-    }
+    } else if (s.docOnly) notFound = true;
 
     // Resize to the page box at the chosen DPI (effective DPI, not optical).
     const [pw, ph] = PAPER[s.paper] || PAPER.a4;
@@ -147,7 +273,9 @@ export function processPage(cv, srcCanvas, quad, s) {
     let m = T(new cv.Mat());
     cv.cvtColor(resized, m, cv.COLOR_RGBA2RGB);
 
-    if (s.shadows) {
+    if (s.docOnly) {
+      m = normalizeBackground(cv, m, T);
+    } else if (s.shadows) {
       const planes = T(new cv.MatVector());
       cv.split(m, planes);
       const outs = T(new cv.MatVector());
@@ -194,7 +322,7 @@ export function processPage(cv, srcCanvas, quad, s) {
 
     const canvas = document.createElement('canvas');
     cv.imshow(canvas, m);
-    return { canvas, ocrCanvas: ocrCanvas || canvas, width: canvas.width, height: canvas.height, effectiveDpi };
+    return { canvas, ocrCanvas: ocrCanvas || canvas, width: canvas.width, height: canvas.height, effectiveDpi, notFound };
   } finally {
     // Mats pushed after reassignments are all tracked; double-delete guarded below.
     for (const m of mats) { try { if (!m.isDeleted()) m.delete(); } catch { /* already freed */ } }

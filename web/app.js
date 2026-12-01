@@ -1,0 +1,276 @@
+import { loadCv, getCv, blobToCanvas, detectQuad, processPage, orderCorners } from './lib/pipeline.js';
+import { recognise } from './lib/ocr.js';
+import { buildPdf, interleaveDuplex } from './lib/pdf.js';
+import * as store from './lib/store.js';
+
+const $ = id => document.getElementById(id);
+const uid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random()));
+
+const state = {
+  fronts: [], backs: [], side: 'front',
+  folder: null, libFolder: null, docs: [],
+};
+const list = () => (state.side === 'front' ? state.fronts : state.backs);
+
+// ---------------------------------------------------------------- settings
+const FIELDS = ['dpi', 'colorMode', 'paper', 'format', 'lang', 'quality'];
+const CHECKS = { autoCrop: 'autoCrop', shadows: 'shadows', whiten: 'whiten', runOcr: 'runOcr' };
+
+function readSettings() {
+  const s = {};
+  FIELDS.forEach(f => { s[f] = $(f).value; });
+  s.dpi = +s.dpi; s.quality = Math.min(100, Math.max(40, +s.quality || 85));
+  Object.entries(CHECKS).forEach(([k, id]) => { s[k] = $(id).checked; });
+  s.password = $('password').value;
+  return s;
+}
+function applySettings(s) {
+  const m = { ...s };
+  if (m.format && !['spdf', 'pdf', 'jpeg', 'png'].includes(m.format)) m.format = 'spdf';
+  FIELDS.forEach(f => { if (m[f] !== undefined) $(f).value = m[f]; });
+  Object.entries(CHECKS).forEach(([k, id]) => { if (m[k] !== undefined) $(id).checked = m[k]; });
+  summary();
+}
+function summary() {
+  const s = readSettings();
+  $('optSummary').textContent = `· ${s.dpi} dpi · ${s.colorMode} · ${s.format}`;
+}
+document.querySelectorAll('#options select,#options input').forEach(e => e.addEventListener('change', summary));
+
+function renderPresets() {
+  $('preset').innerHTML = '<option value="">Custom</option>' +
+    store.getPresets().map((p, i) => `<option value="${i}">${esc(p.name)}</option>`).join('');
+}
+$('preset').onchange = () => {
+  const p = store.getPresets()[+$('preset').value];
+  if (p) applySettings(p.s);
+};
+$('savePreset').onclick = () => {
+  const name = prompt('Preset name');
+  if (!name?.trim()) return;
+  const { password, ...s } = readSettings(); // never store passwords
+  store.savePreset({ name: name.trim(), s });
+  renderPresets();
+};
+
+function renderFolders() {
+  const f = store.getFolders();
+  $('folder').innerHTML = f.map(n => `<option>${esc(n)}</option>`).join('');
+  if (state.folder && f.includes(state.folder)) $('folder').value = state.folder;
+}
+$('folder').onchange = () => { state.folder = $('folder').value; };
+
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// ------------------------------------------------------------------ pages
+$('title').value = 'Scan ' + new Date().toISOString().slice(0, 16).replace('T', ' ');
+
+document.querySelectorAll('#side button').forEach(b => b.onclick = () => {
+  state.side = b.dataset.side;
+  document.querySelectorAll('#side button').forEach(x => x.classList.toggle('on', x === b));
+  $('sideHint').hidden = state.side !== 'back';
+  renderPages();
+});
+
+async function addFiles(files) {
+  const target = list();
+  for (const file of files) {
+    const page = { id: uid(), file, quad: null, thumb: '', prevCanvas: null };
+    const prev = await blobToCanvas(file, 1000);
+    page.prevCanvas = prev;
+    page.thumb = prev.toDataURL('image/jpeg', 0.6);
+    target.push(page);
+    renderPages();
+  }
+  // Detect page edges in the background (OpenCV loads on first use).
+  setStatus('Detecting page edges…');
+  try {
+    await loadCv(); const cv = getCv();
+    for (const p of target) if (p.quad === null && p.prevCanvas) p.quad = detectQuad(cv, p.prevCanvas) || false;
+    setStatus('');
+  } catch (e) { setStatus(e.message); }
+  renderPages();
+}
+$('cam').onchange = async e => { const f = [...e.target.files]; e.target.value = ''; await addFiles(f); };
+$('imp').onchange = async e => { const f = [...e.target.files]; e.target.value = ''; await addFiles(f); };
+
+function renderPages() {
+  const L = list();
+  $('count').textContent = `${state.fronts.length} front · ${state.backs.length} back`;
+  $('go').disabled = state.fronts.length + state.backs.length === 0;
+  $('pages').innerHTML = L.map((p, i) => `
+    <div class="pg" data-i="${i}">
+      <img src="${p.thumb}" alt="page ${i + 1}">
+      <div class="tag">${i + 1}${p.quad ? ' · edges found' : p.quad === false ? ' · whole image' : ' · …'}</div>
+      <div class="acts"><button data-a="left" aria-label="move left">◀</button><button data-a="crop" aria-label="adjust crop">✂</button><button data-a="right" aria-label="move right">▶</button><button data-a="del" aria-label="remove">✕</button></div>
+    </div>`).join('');
+}
+$('pages').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const i = +b.closest('.pg').dataset.i, L = list();
+  if (b.dataset.a === 'del') L.splice(i, 1);
+  if (b.dataset.a === 'left' && i > 0) [L[i - 1], L[i]] = [L[i], L[i - 1]];
+  if (b.dataset.a === 'right' && i < L.length - 1) [L[i + 1], L[i]] = [L[i], L[i + 1]];
+  if (b.dataset.a === 'crop') return openCrop(L[i]);
+  renderPages();
+};
+
+// ------------------------------------------------------------ crop editor
+let cropPage = null, handles = [];
+const cv2 = $('cropCv');
+function openCrop(p) {
+  cropPage = p;
+  const c = p.prevCanvas;
+  cv2.width = c.width; cv2.height = c.height;
+  handles = (p.quad || [{ x: .05, y: .05 }, { x: .95, y: .05 }, { x: .95, y: .95 }, { x: .05, y: .95 }]).map(q => ({ ...q }));
+  drawCrop();
+  $('cropDlg').showModal();
+}
+function drawCrop() {
+  const ctx = cv2.getContext('2d'), W = cv2.width, H = cv2.height;
+  ctx.drawImage(cropPage.prevCanvas, 0, 0);
+  ctx.lineWidth = Math.max(2, W / 250); ctx.strokeStyle = '#00e676'; ctx.fillStyle = '#00e676cc';
+  ctx.beginPath();
+  handles.forEach((h, i) => (i ? ctx.lineTo(h.x * W, h.y * H) : ctx.moveTo(h.x * W, h.y * H)));
+  ctx.closePath(); ctx.stroke();
+  handles.forEach(h => { ctx.beginPath(); ctx.arc(h.x * W, h.y * H, Math.max(10, W / 40), 0, 7); ctx.fill(); });
+}
+let drag = -1;
+const pt = e => { const r = cv2.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height }; };
+cv2.onpointerdown = e => {
+  const p = pt(e); let best = -1, bd = 0.12;
+  handles.forEach((h, i) => { const d = Math.hypot(h.x - p.x, h.y - p.y); if (d < bd) { bd = d; best = i; } });
+  drag = best; if (drag >= 0) cv2.setPointerCapture(e.pointerId);
+};
+cv2.onpointermove = e => {
+  if (drag < 0) return;
+  const p = pt(e);
+  handles[drag] = { x: Math.min(1, Math.max(0, p.x)), y: Math.min(1, Math.max(0, p.y)) };
+  drawCrop();
+};
+cv2.onpointerup = () => { drag = -1; };
+$('cropFull').onclick = () => { handles = [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }]; drawCrop(); };
+$('cropAuto').onclick = async () => {
+  try { await loadCv(); const q = detectQuad(getCv(), cropPage.prevCanvas); if (q) { handles = q; drawCrop(); } } catch (e) { setStatus(e.message); }
+};
+$('cropDone').onclick = () => {
+  cropPage.quad = orderCorners(handles);
+  $('cropDlg').close(); renderPages();
+};
+
+// ----------------------------------------------------------------- process
+function setStatus(t) { $('status').textContent = t; }
+function setProgress(v) { const p = $('prog'); p.hidden = v == null; if (v != null) p.value = v; }
+
+$('go').onclick = async () => {
+  let pages;
+  try { pages = state.backs.length ? interleaveDuplex(state.fronts, state.backs) : [...state.fronts]; }
+  catch (e) { return setStatus(e.message); }
+  if (!pages.length) return;
+  const s = readSettings();
+  const title = $('title').value.trim() || 'Scan';
+  $('go').disabled = true;
+  try {
+    await loadCv(); const cv = getCv();
+    const out = [];
+    let texts = [], eff = s.dpi;
+    for (let i = 0; i < pages.length; i++) {
+      const p = pages[i];
+      setStatus(`Page ${i + 1}/${pages.length}: cleaning up…`); setProgress(i / pages.length);
+      await new Promise(r => setTimeout(r)); // let the UI paint
+      const src = await blobToCanvas(p.file);
+      const r = processPage(cv, src, p.quad || null, s);
+      src.width = src.height = 0; // free memory early (iOS)
+      eff = Math.min(eff, r.effectiveDpi);
+      const lossless = s.colorMode === 'bw' || s.format === 'png';
+      const mime = lossless ? 'image/png' : 'image/jpeg';
+      const blob = await new Promise(res => r.canvas.toBlob(res, mime, s.quality / 100));
+      let ocr = null;
+      if (s.runOcr) {
+        setStatus(`Page ${i + 1}/${pages.length}: reading text…`);
+        ocr = await recognise(r.ocrCanvas, s.lang, m => {
+          if (m.status === 'recognizing text') setProgress((i + m.progress) / pages.length);
+          else if (m.status?.startsWith('loading')) setStatus(`Loading ${s.lang} language data (first time only)…`);
+        });
+        texts.push(ocr.text);
+      }
+      out.push({ blob, mime, width: r.width, height: r.height, ocr });
+      r.canvas.width = r.canvas.height = 0; r.ocrCanvas.width = r.ocrCanvas.height = 0;
+    }
+
+    setStatus('Building file…');
+    const files = [];
+    const safe = title.replace(/[^\w\- ]+/g, '_').trim() || 'scan';
+    if (s.format === 'spdf' || s.format === 'pdf') {
+      const blob = await buildPdf(out.map(o => ({ ...o, ocr: s.format === 'spdf' ? o.ocr : null })), eff, s.password || null);
+      files.push({ name: safe + '.pdf', type: 'application/pdf', blob });
+    } else {
+      out.forEach((o, i) => files.push({ name: `${safe}_${i + 1}.${o.mime === 'image/png' ? 'png' : 'jpg'}`, type: o.mime, blob: o.blob }));
+    }
+    const doc = { id: uid(), title, folder: $('folder').value || 'Inbox', createdAt: Date.now(), pageCount: pages.length, files, ocrText: texts.join('\n\n') };
+    await store.putDoc(doc);
+    state.fronts = []; state.backs = []; state.side = 'front';
+    document.querySelectorAll('#side button').forEach(x => x.classList.toggle('on', x.dataset.side === 'front'));
+    renderPages();
+    setStatus(eff < s.dpi ? `Saved. Resolution reduced to ${eff} dpi to fit this device's image-size limit.` : 'Saved to Library.');
+    setProgress(null);
+    await showLibrary();
+  } catch (e) {
+    console.error(e);
+    setStatus('Failed: ' + (e.message || e)); setProgress(null);
+  } finally { $('go').disabled = state.fronts.length + state.backs.length === 0; }
+};
+
+// ----------------------------------------------------------------- library
+document.querySelectorAll('.tab').forEach(t => t.onclick = () => (t.dataset.tab === 'library' ? showLibrary() : showTab('scan')));
+function showTab(name) {
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
+  $('scan').hidden = name !== 'scan'; $('library').hidden = name !== 'library';
+}
+async function showLibrary() { showTab('library'); state.docs = await store.allDocs(); renderLibrary(); }
+$('search').oninput = renderLibrary;
+
+function renderLibrary() {
+  const folders = store.getFolders();
+  $('chips').innerHTML = ['All', ...folders].map(f =>
+    `<button class="chip ${(state.libFolder || 'All') === f ? 'on' : ''}" data-f="${esc(f)}">${esc(f)}</button>`).join('') +
+    '<button class="chip" data-new="1">＋ Folder</button>';
+  const docs = store.search(state.docs, $('search').value, state.libFolder);
+  $('docs').innerHTML = docs.length ? docs.map(d => `
+    <div class="doc" data-id="${d.id}">
+      <h3>${esc(d.title)}</h3>
+      <div class="muted">${esc(d.folder)} · ${d.pageCount} page(s) · ${new Date(d.createdAt).toLocaleString()}</div>
+      <div class="acts"><button data-a="share">Share / save</button><button data-a="move">Move</button><button data-a="del">Delete</button></div>
+    </div>`).join('') : '<p class="muted">Nothing here yet.</p>';
+}
+$('chips').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.new) { const n = prompt('Folder name'); if (n?.trim()) { store.addFolder(n.trim()); renderFolders(); } }
+  else state.libFolder = b.dataset.f === 'All' ? null : b.dataset.f;
+  renderLibrary();
+};
+$('docs').onclick = async e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const d = state.docs.find(x => x.id === b.closest('.doc').dataset.id);
+  if (b.dataset.a === 'del' && confirm(`Delete "${d.title}"?`)) { await store.deleteDoc(d.id); state.docs = await store.allDocs(); renderLibrary(); }
+  if (b.dataset.a === 'move') {
+    const to = prompt('Move to folder:\n' + store.getFolders().join(', '), d.folder);
+    if (to?.trim()) { store.addFolder(to.trim()); d.folder = to.trim(); await store.putDoc(d); renderFolders(); renderLibrary(); }
+  }
+  if (b.dataset.a === 'share') await shareDoc(d);
+};
+async function shareDoc(d) {
+  const files = d.files.map(f => new File([f.blob], f.name, { type: f.type }));
+  try {
+    if (navigator.canShare?.({ files })) { await navigator.share({ files, title: d.title }); return; }
+  } catch (e) { if (e.name === 'AbortError') return; }
+  for (const f of files) { // fallback: download
+    const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  }
+}
+
+// -------------------------------------------------------------------- init
+renderPresets(); renderFolders(); applySettings(store.getPresets()[0].s); renderPages();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+window.__docuscan = { state, store }; // handy for debugging/tests

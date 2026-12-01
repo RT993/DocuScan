@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>DocuScan</title>
+<meta name="theme-color" content="#3f51b5">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="DocuScan">
+<link rel="stylesheet" href="style.css">
+<script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js"></script>
+</head>
+<body>
+<header>
+  <h1>DocuScan</h1>
+  <nav>
+    <button class="tab active" data-tab="scan">Scan</button>
+    <button class="tab" data-tab="library">Library</button>
+  </nav>
+</header>
+
+<main>
+<section id="scan">
+  <label>Title <input id="title"></label>
+  <div class="row">
+    <label>Folder <select id="folder"></select></label>
+    <label>Preset <select id="preset"></select></label>
+  </div>
+
+  <details id="options">
+    <summary>Scan options <span id="optSummary" class="muted"></span></summary>
+    <div class="grid">
+      <label>Resolution
+        <select id="dpi"><option>150</option><option>200</option><option selected>300</option><option>600</option></select>
+        <small>200–300 dpi for text, 600 for fine print</small></label>
+      <label>Colour mode
+        <select id="colorMode"><option value="color">Colour</option><option value="gray">Grayscale</option><option value="bw">Black &amp; white</option></select></label>
+      <label>Paper
+        <select id="paper"><option value="a4">A4</option><option value="letter">Letter</option><option value="legal">Legal</option></select></label>
+      <label>Export as
+        <select id="format"><option value="spdf">Searchable PDF</option><option value="pdf">PDF</option><option value="jpeg">JPEG</option><option value="png">PNG</option></select></label>
+      <label>Text language
+        <select id="lang"><option value="eng+ita">English + Italian</option><option value="eng">English</option><option value="ita">Italian</option></select></label>
+      <label>JPEG quality <input id="quality" type="number" min="40" max="100" value="85"></label>
+    </div>
+    <label class="check"><input type="checkbox" id="autoCrop" checked> Auto-crop &amp; flatten</label>
+    <label class="check"><input type="checkbox" id="shadows" checked> Remove shadows</label>
+    <label class="check"><input type="checkbox" id="whiten"> Whiten background</label>
+    <label class="check"><input type="checkbox" id="runOcr" checked> Recognise text (OCR)</label>
+    <label>PDF password (optional) <input id="password" type="password" autocomplete="new-password"></label>
+    <small class="muted">Password uses basic PDF encryption (RC4-128) — fine for casual privacy, not strong security.</small>
+    <button id="savePreset" class="link">Save settings as preset…</button>
+  </details>
+
+  <div class="seg" id="side">
+    <button class="on" data-side="front">Fronts / single-sided</button>
+    <button data-side="back">Backs (duplex)</button>
+  </div>
+  <p id="sideHint" class="muted" hidden>Flip the whole stack and scan the backs. They are merged in the right order automatically.</p>
+
+  <div class="row">
+    <label class="btn primary">📷 Take photo<input id="cam" type="file" accept="image/*" capture="environment" hidden></label>
+    <label class="btn">🖼 Import<input id="imp" type="file" accept="image/*" multiple hidden></label>
+  </div>
+  <p id="count" class="muted"></p>
+  <div id="pages" class="pages"></div>
+  <button id="go" class="btn primary wide" disabled>Process &amp; save</button>
+  <p id="status" class="muted" role="status"></p>
+  <progress id="prog" hidden></progress>
+</section>
+
+<section id="library" hidden>
+  <input id="search" type="search" placeholder="Search titles and scanned text">
+  <div id="chips" class="chips"></div>
+  <div id="docs"></div>
+</section>
+</main>
+
+<dialog id="cropDlg">
+  <p class="muted">Drag the corners to match the page edges.</p>
+  <canvas id="cropCv"></canvas>
+  <div class="row">
+    <button id="cropFull" class="btn">Whole image</button>
+    <button id="cropAuto" class="btn">Re-detect</button>
+    <button id="cropDone" class="btn primary">Done</button>
+  </div>
+</dialog>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>

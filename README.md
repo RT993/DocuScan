@@ -15,6 +15,12 @@ Add after `flutter create`:
 - **Android** `AndroidManifest.xml`: `<uses-permission android:name="android.permission.CAMERA"/>`; minSdk 24+ (ML Kit / OpenCV).
 - **iOS** `Info.plist`: `NSCameraUsageDescription`, `NSPhotoLibraryUsageDescription`; iOS 15.5+ for ML Kit.
 
+## Web app (PWA) — `web/`
+No build step: static HTML/JS (OpenCV.js, Tesseract.js, jsPDF from a CDN). Works in iOS Safari — open it, then Share ▸ Add to Home Screen. Camera capture, auto-crop with draggable corners, cleanup, OCR (English + Italian), searchable PDF, presets, folders, search. **No network-scanner (eSCL) support** — browsers can't discover or call scanners on your LAN.
+Run locally: `cd web && python3 -m http.server 8000`, then open http://localhost:8000.
+Hosting: `.github/workflows/pages.yml` publishes `web/` with GitHub Pages once it is on `main` (Settings ▸ Pages ▸ Source: GitHub Actions).
+Limits: PDF password is RC4-128 (jsPDF); iOS caps canvas size, so 600 dpi A4 is reduced automatically (the app tells you); Tesseract can drop small accents on tiny print.
+
 ## iOS build (GitHub Actions)
 Every push builds on a macOS runner (`.github/workflows/build.yml`) and uploads the `DocuScan-iOS` artifact:
 - `DocuScan-simulator.zip` — unzip and drag `Runner.app` onto a running iOS Simulator (needs a Mac with Xcode).

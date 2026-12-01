@@ -1,1 +1,47 @@
 # DocuScan
+
+Flutter document scanner (Android + iOS): auto-crop, perspective correction, cleanup, OCR, searchable PDF, presets, folders, password-protected export.
+
+> **Status: first draft, not yet compiled or run.** Written without a Flutter SDK available. Expect to fix API drift in `opencv_dart` / `syncfusion_flutter_pdf` / `pdf` on first build.
+
+## Setup
+```bash
+flutter create . --org com.example --project-name docuscan   # generates android/ ios/
+flutter pub get
+flutter test
+flutter run
+```
+Add after `flutter create`:
+- **Android** `AndroidManifest.xml`: `<uses-permission android:name="android.permission.CAMERA"/>`; minSdk 24+ (ML Kit / OpenCV).
+- **iOS** `Info.plist`: `NSCameraUsageDescription`, `NSPhotoLibraryUsageDescription`; iOS 15.5+ for ML Kit.
+
+## Feature map
+| Feature | Where |
+|---|---|
+| OCR + searchable PDF (invisible text layer) | `ocr_service.dart`, `pdf_service.dart` |
+| Auto-crop & perspective | native scanner in `scan_screen.dart`; OpenCV contour + `warpPerspective` in `image_processor.dart` (used for gallery imports) |
+| DPI 150/200/300/600 | `ScanSettings.dpi` → output pixels and PDF page size |
+| Duplex (manual 2-pass) | `page_order.dart` `interleaveDuplex` |
+| Colour / grayscale / B&W, shadow removal, background whitening, JPEG quality | `image_processor.dart` |
+| PDF, searchable PDF, JPEG, PNG; share sheet (email, Drive, etc.) | `scan_pipeline.dart`, `home_screen.dart` |
+| AES-256 PDF password | `PdfService.protect` |
+| Folders, full-text search, reusable presets | `library_store.dart` |
+
+## Known limits / roadmap
+- **DPI is effective, not optical.** A phone camera can't add detail; 600 dpi helps only if the source has the pixels.
+- **No hardware ADF/duplex yet.** That needs a network-scanner client (eSCL/AirScan) — planned phase 2. Duplex today = scan fronts, flip stack, scan backs.
+- **OCR is Latin-script only** (ML Kit) and the invisible text layer uses Helvetica (Latin-1). CJK etc. needs another recogniser + embedded Unicode font.
+- **Digital signatures** (certificate-based) not implemented; password encryption only. Syncfusion's community license has revenue limits — swap if that matters.
+- **Cloud export** goes through the OS share sheet; direct Drive/Dropbox APIs not implemented.
+- Presets never store passwords.
+
+## Workflow checklist (prep → filing)
+1. **Prep:** remove staples/clips, flatten folds, sort the stack, good even light, dark background, no glare.
+2. **Pick a preset:** text = 300 dpi B&W; receipts = 200 dpi gray; fine print/graphics = 600 dpi colour.
+3. **Capture:** Scan pages (auto-detects edges). Duplex: fronts first, then "Backs" pass.
+4. **Review:** check each thumbnail for blur/cut-off corners; reorder or remove; rescan bad pages.
+5. **Clean up:** shadow removal / whiten background; keep OCR on.
+6. **Name & file:** descriptive title (date + sender + subject), choose folder.
+7. **Secure:** set a password for sensitive documents.
+8. **Export/back up:** share to cloud/email; confirm the PDF opens and text is searchable.
+9. **Dispose:** shred originals only after verifying the digital copy (and any retention rules).

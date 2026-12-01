@@ -31,8 +31,11 @@ jobs:
       # Unsigned device build: needs re-signing (Xcode / Sideloadly / your Apple team) to install.
       - name: Build unsigned iOS release
         run: |
-          set -o pipefail
-          flutter build ios --release --no-codesign -v 2>&1 | tee build.log | tail -120
+          flutter build ios --release --no-codesign -v > build.log 2>&1 || {
+            echo '--- xcodebuild errors ---'
+            grep -nE 'error:|Signing for|requires a development team|ld: |Undefined symbols|BUILD FAILED|failed with exit' build.log | head -40
+            exit 1
+          }
       - name: Package unsigned IPA
         run: |
           mkdir -p out/Payload
@@ -42,6 +45,12 @@ jobs:
       - run: flutter build ios --simulator --debug
       - name: Package simulator app
         run: (cd build/ios/iphonesimulator && zip -qry ../../../out/DocuScan-simulator.zip Runner.app)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-build-log
+          path: build.log
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
           name: DocuScan-iOS

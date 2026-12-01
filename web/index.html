@@ -26,7 +26,8 @@
 <section id="scan">
   <label>Title <input id="title"></label>
   <div class="row">
-    <label>Folder <select id="folder"></select></label>
+    <label>Folder
+      <span class="inline"><select id="folder"></select><button type="button" id="addFolder" class="btn icon" aria-label="Add folder">＋</button></span></label>
     <label>Preset <select id="preset"></select></label>
   </div>
 
@@ -58,13 +59,7 @@
     <button id="savePreset" class="link">Save settings as preset…</button>
   </details>
 
-  <div class="seg" id="side">
-    <button class="on" data-side="front">Fronts / single-sided</button>
-    <button data-side="back">Backs (duplex)</button>
-  </div>
-  <p id="sideHint" class="muted" hidden>Flip the whole stack and scan the backs. They are merged in the right order automatically.</p>
-
-  <button id="scanBtn" class="btn primary wide">📷 Scan document</button>
+  <button id="scanBtn" class="btn primary wide">Scan</button>
   <div class="row">
     <label class="btn">Take one photo<input id="cam" type="file" accept="image/*" capture="environment" hidden></label>
     <label class="btn">🖼 Import<input id="imp" type="file" accept="image/*" multiple hidden></label>
@@ -95,7 +90,8 @@
 
 <dialog id="askDlg">
   <p id="askMsg"></p>
-  <input id="askIn" hidden>
+  <div class="inline"><input id="askIn" hidden><button type="button" id="askMic" class="btn icon" aria-label="Speak the name" hidden>🎤</button></div>
+  <p id="askNote" class="muted" role="status"></p>
   <div class="row"><button id="askNo" class="btn">Cancel</button><button id="askYes" class="btn primary">OK</button></div>
 </dialog>
 

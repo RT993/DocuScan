@@ -1,6 +1,6 @@
 import { loadCv, getCv, blobToCanvas, detectQuad, processPage, makeTransparent, orderCorners } from './lib/pipeline.js';
 import { recognise } from './lib/ocr.js';
-import { buildPdf, interleaveDuplex } from './lib/pdf.js';
+import { buildPdf } from './lib/pdf.js';
 import * as store from './lib/store.js';
 import { runScanner, filterSettings, applyRotation, FILTERS } from './lib/scanner.js';
 
@@ -8,10 +8,10 @@ const $ = id => document.getElementById(id);
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random()));
 
 const state = {
-  fronts: [], backs: [], side: 'front',
+  fronts: [],
   folder: null, libFolder: null, docs: [],
 };
-const list = () => (state.side === 'front' ? state.fronts : state.backs);
+const list = () => state.fronts;
 
 // ---------------------------------------------------------------- settings
 const FIELDS = ['dpi', 'colorMode', 'paper', 'format', 'lang', 'quality'];
@@ -60,15 +60,32 @@ function renderFolders() {
   if (state.folder && f.includes(state.folder)) $('folder').value = state.folder;
 }
 $('folder').onchange = () => { state.folder = $('folder').value; };
+$('addFolder').onclick = async () => {
+  const n = (await askText('New folder name', '', { voice: true }))?.trim();
+  if (!n) return;
+  store.addFolder(n); state.folder = n; renderFolders();
+};
 
 // In-page replacements for prompt()/confirm(), which sandboxed pages cannot use.
-function dialogAsk(msg, { ok = 'OK', input = null } = {}) {
+function dialogAsk(msg, { ok = 'OK', input = null, voice = false } = {}) {
   return new Promise(res => {
-    const dlg = $('askDlg'), inp = $('askIn');
-    $('askMsg').textContent = msg; $('askYes').textContent = ok;
+    const dlg = $('askDlg'), inp = $('askIn'), mic = $('askMic'), note = $('askNote');
+    $('askMsg').textContent = msg; $('askYes').textContent = ok; note.textContent = '';
     inp.hidden = input === null; inp.value = input ?? '';
-    let settled = false;
-    const finish = v => { if (settled) return; settled = true; dlg.close(); res(v); };
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    mic.hidden = !(voice && SR); mic.classList.remove('on');
+    let rec = null, settled = false;
+    const stopVoice = () => { try { rec?.abort(); } catch { /* already stopped */ } rec = null; mic.classList.remove('on'); };
+    mic.onclick = () => {
+      if (rec) { rec.stop(); return; }
+      note.textContent = '';
+      rec = new SR(); rec.lang = navigator.language || 'en-US'; rec.interimResults = true; rec.maxAlternatives = 1;
+      rec.onresult = e => { inp.value = [...e.results].map(r => r[0].transcript).join(' ').trim().replace(/[.。]$/, ''); };
+      rec.onerror = e => { note.textContent = e.error === 'not-allowed' || e.error === 'service-not-allowed' ? 'The microphone is blocked here. Type the name instead.' : e.error === 'no-speech' ? 'Did not hear anything. Try again.' : 'Voice input failed. Type the name instead.'; };
+      rec.onend = () => { rec = null; mic.classList.remove('on'); };
+      try { rec.start(); mic.classList.add('on'); } catch { rec = null; note.textContent = 'Voice input could not start.'; }
+    };
+    const finish = v => { if (settled) return; settled = true; stopVoice(); dlg.close(); res(v); };
     $('askYes').onclick = () => finish(input === null ? true : inp.value);
     $('askNo').onclick = () => finish(input === null ? false : null);
     dlg.oncancel = () => finish(input === null ? false : null);
@@ -77,19 +94,12 @@ function dialogAsk(msg, { ok = 'OK', input = null } = {}) {
   });
 }
 const ask = (msg, ok) => dialogAsk(msg, { ok });
-const askText = (msg, def = '') => dialogAsk(msg, { input: def });
+const askText = (msg, def = '', opts = {}) => dialogAsk(msg, { input: def, ...opts });
 
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 // ------------------------------------------------------------------ pages
 $('title').value = 'Scan ' + new Date().toISOString().slice(0, 16).replace('T', ' ');
-
-document.querySelectorAll('#side button').forEach(b => b.onclick = () => {
-  state.side = b.dataset.side;
-  document.querySelectorAll('#side button').forEach(x => x.classList.toggle('on', x === b));
-  $('sideHint').hidden = state.side !== 'back';
-  renderPages();
-});
 
 async function makePage(blob, quadHint = null) {
   const prev = await blobToCanvas(blob, 1000);
@@ -121,8 +131,8 @@ $('imp').onchange = async e => { const f = [...e.target.files]; e.target.value =
 
 function renderPages() {
   const L = list();
-  $('count').textContent = `${state.fronts.length} front · ${state.backs.length} back`;
-  $('go').disabled = state.fronts.length + state.backs.length === 0;
+  $('count').textContent = state.fronts.length ? `${state.fronts.length} page${state.fronts.length > 1 ? 's' : ''}` : '';
+  $('go').disabled = state.fronts.length === 0;
   $('pages').innerHTML = L.map((p, i) => `
     <div class="pg" data-i="${i}">
       <img src="${p.thumb}" alt="page ${i + 1}">
@@ -191,9 +201,7 @@ function setStatus(t) { $('status').textContent = t; }
 function setProgress(v) { const p = $('prog'); p.hidden = v == null; if (v != null) p.value = v; }
 
 $('go').onclick = async () => {
-  let pages;
-  try { pages = state.backs.length ? interleaveDuplex(state.fronts, state.backs) : [...state.fronts]; }
-  catch (e) { return setStatus(e.message); }
+  const pages = [...state.fronts];
   if (!pages.length) return;
   const s = readSettings();
   const title = $('title').value.trim() || 'Scan';
@@ -241,8 +249,7 @@ $('go').onclick = async () => {
     }
     const doc = { id: uid(), title, folder: $('folder').value || 'Inbox', createdAt: Date.now(), pageCount: pages.length, files, ocrText: texts.join('\n\n') };
     await store.putDoc(doc);
-    state.fronts = []; state.backs = []; state.side = 'front';
-    document.querySelectorAll('#side button').forEach(x => x.classList.toggle('on', x.dataset.side === 'front'));
+    state.fronts = [];
     renderPages();
     const warn = missing.length ? ` Couldn't find the document edges on page ${missing.join(', ')}: tap ✂ on the page and drag the corners, or retake it on a contrasting surface.` : '';
     setStatus(warn ? 'Saved.' + warn : eff < s.dpi ? `Saved. Resolution reduced to ${eff} dpi to fit this device's image-size limit.` : 'Saved to Library.');
@@ -251,7 +258,7 @@ $('go').onclick = async () => {
   } catch (e) {
     console.error(e);
     setStatus('Failed: ' + (e.message || e)); setProgress(null);
-  } finally { $('go').disabled = state.fronts.length + state.backs.length === 0; }
+  } finally { $('go').disabled = state.fronts.length === 0; }
 };
 
 // ----------------------------------------------------------------- library
@@ -278,7 +285,7 @@ function renderLibrary() {
 }
 $('chips').onclick = async e => {
   const b = e.target.closest('button'); if (!b) return;
-  if (b.dataset.new) { const n = await askText('Folder name'); if (n?.trim()) { store.addFolder(n.trim()); renderFolders(); } }
+  if (b.dataset.new) { const n = await askText('New folder name', '', { voice: true }); if (n?.trim()) { store.addFolder(n.trim()); renderFolders(); } }
   else state.libFolder = b.dataset.f === 'All' ? null : b.dataset.f;
   renderLibrary();
 };

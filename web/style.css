@@ -1,3 +1,4 @@
+[hidden]{display:none!important}
 :root{--bg:#fafafa;--fg:#1b1b1f;--muted:#6b6b76;--card:#fff;--line:#d9d9e0;--accent:#3f51b5;--accent-fg:#fff}
 @media (prefers-color-scheme:dark){:root{--bg:#121214;--fg:#ececf1;--muted:#9a9aa6;--card:#1c1c20;--line:#33333a;--accent:#8c9eff;--accent-fg:#101018}}
 *{box-sizing:border-box}
@@ -84,3 +85,8 @@ dialog::backdrop{background:#0008}
 .scn.rev .tools button{background:none;border:0;color:#fff;font:inherit;font-size:13px;display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px 0}
 .scn.rev .tools i{font-style:normal;font-size:22px;line-height:1.1}
 #askDlg input{margin:8px 0}
+
+.inline{display:flex;gap:6px;align-items:center}
+.inline select,.inline input{flex:1;min-width:0}
+.btn.icon{margin:4px 0 0;padding:9px 14px;line-height:1.2}
+.btn.icon.on{background:#c62828;color:#fff;border-color:#c62828}

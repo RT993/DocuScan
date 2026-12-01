@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../models/scan_settings.dart';
 import '../services/library_store.dart';
+import 'network_scanner_screen.dart';
 import '../services/page_order.dart';
 import '../services/scan_pipeline.dart';
 
@@ -23,6 +24,7 @@ class ScanScreen extends StatefulWidget {
 class _ScanScreenState extends State<ScanScreen> {
   final _pages = <String>[];
   final _backs = <String>[]; // duplex: back sides captured in a 2nd pass
+  final _flat = <String>{}; // pages from a network scanner: already flat, skip auto-crop
   bool _duplexPass = false;
   ScanSettings _s = ScanPreset.defaults.first.settings;
   late String _folder = widget.folder;
@@ -37,6 +39,20 @@ class _ScanScreenState extends State<ScanScreen> {
   Future<void> _capture() async {
     final paths = await CunningDocumentScanner.getPictures(noOfPages: 50);
     if (paths != null) setState(() => _target.addAll(paths));
+  }
+
+  /// Network scanner (eSCL/AirScan): flatbed, feeder, or duplex feeder.
+  Future<void> _network() async {
+    final paths = await Navigator.push<List<String>>(
+        context,
+        MaterialPageRoute(
+            builder: (_) => NetworkScannerScreen(settings: _s)));
+    if (paths != null) {
+      setState(() {
+        _target.addAll(paths);
+        _flat.addAll(paths);
+      });
+    }
   }
 
   /// Gallery import; OpenCV auto-crop in the pipeline handles the flattening.
@@ -64,6 +80,7 @@ class _ScanScreenState extends State<ScanScreen> {
         title: _title.text.trim().isEmpty ? 'Scan' : _title.text.trim(),
         folder: _folder,
         settings: _s,
+        noCropPaths: _flat,
         onProgress: (d, t) => setState(() => _status = 'Processing page $d of $t…'),
       );
       if (mounted) Navigator.pop(context);
@@ -124,6 +141,11 @@ class _ScanScreenState extends State<ScanScreen> {
                 const SizedBox(width: 8),
                 OutlinedButton.icon(onPressed: _import, icon: const Icon(Icons.photo_library), label: const Text('Import')),
               ]),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                  onPressed: _network,
+                  icon: const Icon(Icons.print_outlined),
+                  label: const Text('Network scanner (feeder / duplex)')),
               const SizedBox(height: 12),
               Text('${_pages.length} front · ${_backs.length} back'),
               _thumbs(_target),

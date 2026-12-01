@@ -1,0 +1,45 @@
+name: build
+
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with: { channel: stable, cache: true }
+      - run: flutter create . --platforms=ios,android --project-name docuscan --org app.docuscan
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+
+  ios:
+    runs-on: macos-latest
+    needs: check
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with: { channel: stable, cache: true }
+      - run: ./scripts/setup_platforms.sh
+      - run: flutter pub get
+      # Unsigned device build: needs re-signing (Xcode / Sideloadly / your Apple team) to install.
+      - run: flutter build ios --release --no-codesign
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p out/Payload
+          cp -R build/ios/iphoneos/Runner.app out/Payload/
+          (cd out && zip -qry DocuScan-unsigned.ipa Payload)
+      # Simulator build: runs directly on a Mac's iOS Simulator.
+      - run: flutter build ios --simulator --debug
+      - name: Package simulator app
+        run: (cd build/ios/iphonesimulator && zip -qry ../../../out/DocuScan-simulator.zip Runner.app)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DocuScan-iOS
+          path: |
+            out/DocuScan-unsigned.ipa
+            out/DocuScan-simulator.zip

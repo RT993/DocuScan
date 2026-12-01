@@ -23,6 +23,7 @@ class ScanPipeline {
     required String title,
     required String folder,
     required ScanSettings settings,
+    Set<String> noCropPaths = const {},
     void Function(int done, int total)? onProgress,
   }) async {
     final id = const Uuid().v4();
@@ -37,7 +38,11 @@ class ScanPipeline {
 
     for (var i = 0; i < pagePaths.length; i++) {
       final raw = await File(pagePaths[i]).readAsBytes();
-      final bytes = await ImageProcessor.process(raw, settings);
+      final bytes = await ImageProcessor.process(
+          raw,
+          noCropPaths.contains(pagePaths[i])
+              ? settings.copyWith(autoCrop: false)
+              : settings);
       final tmp = File(p.join(outDir.path, 'page_${i + 1}.$ext'))
         ..writeAsBytesSync(bytes);
       processed.add(bytes);

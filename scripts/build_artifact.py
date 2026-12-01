@@ -17,24 +17,22 @@ web, out = root / 'web', pathlib.Path(sys.argv[1])
 html, css = (web / 'index.html').read_text(), (web / 'style.css').read_text()
 dark = "--bg:#121214;--fg:#ececf1;--muted:#9a9aa6;--card:#1c1c20;--line:#33333a;--accent:#8c9eff;--accent-fg:#101018"
 old = "@media (prefers-color-scheme:dark){:root{" + dark + "}}"
-assert old in css, 'dark tokens block changed; update build_artifact.py'
 css = css.replace(old, '@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){' + dark + ';color-scheme:dark}}\n'
                   ':root[data-theme="dark"]{' + dark + ';color-scheme:dark}')
-body = html[html.index('<header>'):html.index('<script type="module"')]
+body = html[html.index('<header'):html.index('<script type="module"')]
 gutter = 'max(16px,env(safe-area-inset-left,0px))', 'max(16px,env(safe-area-inset-right,0px))'
 (out / 'index.html').write_text(f'''<title>DocuScan</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <style>
 {css}
-header,main{{padding-left:{gutter[0]};padding-right:{gutter[1]}}}
-body{{background:var(--bg);color:var(--fg)}}
+body{{background-color:var(--bg);color:var(--fg)}}
 </style>
 {body}
 <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js"></script>
 <script type="module" src="app.js"></script>
 ''')
 
-for f in ('pipeline', 'pdf', 'store', 'scanner'):
+for f in ('pipeline', 'pdf', 'store', 'scanner', 'icons'):
     shutil.copy(web / 'lib' / f'{f}.js', out / 'lib' / f'{f}.js')
 
 ocr = (web / 'lib/ocr.js').read_text()

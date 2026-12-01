@@ -3,6 +3,7 @@ import { recognise } from './lib/ocr.js';
 import { buildPdf } from './lib/pdf.js';
 import * as store from './lib/store.js';
 import { runScanner, filterSettings, applyRotation, FILTERS } from './lib/scanner.js';
+import { ICON, paintIcons } from './lib/icons.js';
 
 const $ = id => document.getElementById(id);
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random()));
@@ -34,7 +35,9 @@ function applySettings(s) {
 }
 function summary() {
   const s = readSettings();
-  $('optSummary').textContent = `· ${s.dpi} dpi · ${s.colorMode} · ${s.format}`;
+  const cm = { color: 'Colour', gray: 'Grayscale', bw: 'B&W' }[s.colorMode] || s.colorMode;
+  const fm = { spdf: 'Searchable PDF', pdf: 'PDF', jpeg: 'JPEG', png: 'PNG' }[s.format] || s.format;
+  $('optSummary').textContent = `${s.dpi} dpi · ${cm} · ${fm}`;
 }
 document.querySelectorAll('#options select,#options input').forEach(e => e.addEventListener('change', summary));
 
@@ -120,7 +123,12 @@ async function addFiles(files) {
 }
 $('scanBtn').onclick = async () => {
   setStatus('Opening camera…');
-  const res = await runScanner({ makePage, editCorners: openCrop, ask, getSettings: readSettings });
+  const res = await runScanner({
+    makePage, editCorners: openCrop, ask, getSettings: readSettings,
+    listPresets: () => store.getPresets(),
+    currentPreset: () => ($('preset').value === '' ? -1 : +$('preset').value),
+    applyPreset: i => { const p = store.getPresets()[i]; if (p) { $('preset').value = String(i); applySettings(p.s); } },
+  });
   setStatus('');
   if (res.error) { setStatus(res.error + ' Use “Take one photo” or “Import” instead.'); return; }
   if (res.pages.length) { list().push(...res.pages); renderPages(); }
@@ -137,7 +145,7 @@ function renderPages() {
     <div class="pg" data-i="${i}">
       <img src="${p.thumb}" alt="page ${i + 1}">
       <div class="tag">${i + 1}${p.quad ? ' · edges found' : p.quad === false ? ' · whole image' : ' · …'}${p.filter ? ' · ' + FILTERS[p.filter].label : ''}${p.rot ? ' · ↻' + p.rot : ''}</div>
-      <div class="acts"><button data-a="left" aria-label="move left">◀</button><button data-a="crop" aria-label="adjust crop">✂</button><button data-a="right" aria-label="move right">▶</button><button data-a="del" aria-label="remove">✕</button></div>
+      <div class="acts"><button data-a="left" aria-label="Move left">${ICON.prev}</button><button data-a="crop" aria-label="Adjust corners">${ICON.crop}</button><button data-a="right" aria-label="Move right">${ICON.next}</button><button data-a="del" aria-label="Remove page">${ICON.trash}</button></div>
     </div>`).join('');
 }
 $('pages').onclick = e => {
@@ -166,7 +174,7 @@ function openCrop(p) {
 function drawCrop() {
   const ctx = cv2.getContext('2d'), W = cv2.width, H = cv2.height;
   ctx.drawImage(cropPage.prevCanvas, 0, 0);
-  ctx.lineWidth = Math.max(2, W / 250); ctx.strokeStyle = '#00e676'; ctx.fillStyle = '#00e676cc';
+  ctx.lineWidth = Math.max(2, W / 250); ctx.strokeStyle = '#f2e36a'; ctx.fillStyle = 'rgba(242,227,106,.9)';
   ctx.beginPath();
   handles.forEach((h, i) => (i ? ctx.lineTo(h.x * W, h.y * H) : ctx.moveTo(h.x * W, h.y * H)));
   ctx.closePath(); ctx.stroke();
@@ -274,14 +282,15 @@ function renderLibrary() {
   const folders = store.getFolders();
   $('chips').innerHTML = ['All', ...folders].map(f =>
     `<button class="chip ${(state.libFolder || 'All') === f ? 'on' : ''}" data-f="${esc(f)}">${esc(f)}</button>`).join('') +
-    '<button class="chip" data-new="1">＋ Folder</button>';
+    '<button class="chip" data-new="1">+ Folder</button>';
   const docs = store.search(state.docs, $('search').value, state.libFolder);
   $('docs').innerHTML = docs.length ? docs.map(d => `
     <div class="doc" data-id="${d.id}">
+      <span class="dicon">${ICON.doc}</span>
       <h3>${esc(d.title)}</h3>
-      <div class="muted">${esc(d.folder)} · ${d.pageCount} page(s) · ${new Date(d.createdAt).toLocaleString()}</div>
-      <div class="acts"><button data-a="share">Share / save</button><button data-a="move">Move</button><button data-a="del">Delete</button></div>
-    </div>`).join('') : '<p class="muted">Nothing here yet.</p>';
+      <div class="muted">${esc(d.folder)} · ${d.pageCount} page${d.pageCount > 1 ? 's' : ''} · ${new Date(d.createdAt).toLocaleString()}</div>
+      <div class="acts"><button data-a="share">${ICON.share}Share / save</button><button data-a="move">${ICON.folder}Move</button><button data-a="del">${ICON.trash}Delete</button></div>
+    </div>`).join('') : '<p class="muted">Nothing here yet. Scanned documents appear here.</p>';
 }
 $('chips').onclick = async e => {
   const b = e.target.closest('button'); if (!b) return;
@@ -311,6 +320,7 @@ async function shareDoc(d) {
 }
 
 // -------------------------------------------------------------------- init
+paintIcons();
 renderPresets(); renderFolders(); applySettings(store.getPresets()[0].s); renderPages();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 window.__docuscan = { state, store }; // handy for debugging/tests

@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>DocuScan</title>
+<meta name="theme-color" content="#1f1f21">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="DocuScan">
+<link rel="stylesheet" href="style.css">
+<script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js"></script>
+</head>
+<body>
+<header class="appbar">
+  <div class="brand"><span class="mark" data-icon="scan"></span>DocuScan</div>
+  <nav class="seg glass" aria-label="Sections">
+    <button class="tab active" data-tab="scan">Scan</button>
+    <button class="tab" data-tab="library">Library</button>
+  </nav>
+</header>
+
+<main>
+<section id="scan">
+  <div class="hero glass">
+    <button id="scanBtn" class="bigshutter" aria-describedby="heroSub"><span class="ring" data-icon="camera"></span><span class="lbl">Scan</span></button>
+    <p id="heroSub" class="muted">Finds the page, crops and cleans it automatically</p>
+    <div class="pillrow">
+      <label class="pill" data-icon="camera">Take one photo<input id="cam" type="file" accept="image/*" capture="environment" hidden></label>
+      <label class="pill" data-icon="image">Import<input id="imp" type="file" accept="image/*" multiple hidden></label>
+    </div>
+  </div>
+
+  <div class="pagesHead"><h2>Pages</h2><span id="count" class="muted"></span></div>
+  <div id="pages" class="pages"></div>
+
+  <div class="card glass">
+    <label>Title <input id="title"></label>
+    <div class="row">
+      <label>Folder
+        <span class="inline"><select id="folder"></select><button type="button" id="addFolder" class="iconbtn" aria-label="Add folder" data-icon="plus"></button></span></label>
+      <label>Preset <select id="preset"></select></label>
+    </div>
+  </div>
+
+  <details id="options" class="card glass">
+    <summary><span data-icon="sliders"></span><span class="optTitle">Scan options</span><span id="optSummary" class="muted"></span></summary>
+    <div class="grid">
+      <label>Resolution
+        <select id="dpi"><option>150</option><option>200</option><option selected>300</option><option>600</option></select>
+        <small>200–300 dpi for text, 600 for fine print</small></label>
+      <label>Colour mode
+        <select id="colorMode"><option value="color">Colour</option><option value="gray">Grayscale</option><option value="bw">Black &amp; white</option></select></label>
+      <label>Paper
+        <select id="paper"><option value="a4">A4</option><option value="letter">Letter</option><option value="legal">Legal</option></select></label>
+      <label>Export as
+        <select id="format"><option value="spdf">Searchable PDF</option><option value="pdf">PDF</option><option value="jpeg">JPEG</option><option value="png">PNG</option></select></label>
+      <label>Text language
+        <select id="lang"><option value="eng+ita">English + Italian</option><option value="eng">English</option><option value="ita">Italian</option></select></label>
+      <label>JPEG quality <input id="quality" type="number" min="40" max="100" value="85"></label>
+    </div>
+    <div class="switches">
+      <label class="check"><input type="checkbox" id="docOnly"><span>Document only — remove background<small>Cuts away table, hands and shadows; paper turns clean white</small></span></label>
+      <label class="check"><input type="checkbox" id="transparent"><span>Transparent background<small>PNG export only — for signatures, stamps, logos</small></span></label>
+      <label class="check"><input type="checkbox" id="autoCrop" checked><span>Auto-crop &amp; flatten</span></label>
+      <label class="check"><input type="checkbox" id="shadows" checked><span>Remove shadows</span></label>
+      <label class="check"><input type="checkbox" id="whiten"><span>Whiten background</span></label>
+      <label class="check"><input type="checkbox" id="runOcr" checked><span>Recognise text (OCR)</span></label>
+    </div>
+    <label>PDF password (optional) <input id="password" type="password" autocomplete="new-password"></label>
+    <small class="muted">Basic PDF encryption (RC4-128): casual privacy, not strong security.</small>
+    <button id="savePreset" class="link">Save settings as preset…</button>
+  </details>
+
+  <button id="go" class="cta" disabled>Process &amp; save</button>
+  <p id="status" class="muted" role="status"></p>
+  <progress id="prog" hidden></progress>
+</section>
+
+<section id="library" hidden>
+  <label class="searchbox glass"><span data-icon="search"></span><input id="search" type="search" placeholder="Search titles and scanned text" aria-label="Search"></label>
+  <div id="chips" class="chips"></div>
+  <div id="docs"></div>
+</section>
+</main>
+
+<dialog id="cropDlg" class="sheet">
+  <p class="muted">Drag the corners to match the page edges.</p>
+  <canvas id="cropCv"></canvas>
+  <div class="row">
+    <button id="cropFull" class="pill">Whole image</button>
+    <button id="cropAuto" class="pill">Re-detect</button>
+    <button id="cropDone" class="pill accent">Done</button>
+  </div>
+</dialog>
+
+<dialog id="askDlg" class="sheet">
+  <p id="askMsg"></p>
+  <div class="inline"><input id="askIn" hidden><button type="button" id="askMic" class="iconbtn" aria-label="Speak the name" data-icon="mic" hidden></button></div>
+  <p id="askNote" class="muted" role="status"></p>
+  <div class="row"><button id="askNo" class="pill">Cancel</button><button id="askYes" class="pill accent">OK</button></div>
+</dialog>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>

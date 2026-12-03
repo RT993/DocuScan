@@ -207,3 +207,5 @@ dialog.sheet::backdrop{background:rgba(0,0,0,.55)}
 .scn .glass,.scn .presets,.scn .chipsbar{-webkit-backdrop-filter:none;backdrop-filter:none;background:rgba(38,38,42,.94)}
 
 .scn canvas.pv{display:block}
+
+.scn pre.dbg{position:absolute;left:8px;bottom:calc(150px + var(--sb));margin:0;padding:6px 8px;border-radius:8px;background:rgba(0,0,0,.7);color:#8f8;font:11px/1.35 ui-monospace,Menlo,monospace;z-index:3;pointer-events:none}

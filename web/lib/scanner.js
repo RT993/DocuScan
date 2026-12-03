@@ -112,6 +112,30 @@ export async function runScanner(deps) {
   }
 
   // ---- camera ----------------------------------------------------------
+  // Preview watchdog: if the video stops producing frames (seen on some iOS
+  // Safari builds), re-attach the stream. Capture reads the same stream, so this
+  // only affects what the viewfinder shows.
+  let frames = 0;
+  function watchPreview() {
+    if ('requestVideoFrameCallback' in video) {
+      const cb = () => { frames++; if (!closed) video.requestVideoFrameCallback(cb); };
+      video.requestVideoFrameCallback(cb);
+    }
+    let lastFrames = 0, stalls = 0;
+    const iv = setInterval(async () => {
+      if (closed) return clearInterval(iv);
+      const now = 'requestVideoFrameCallback' in video ? frames : video.currentTime;
+      if (now !== lastFrames) { lastFrames = now; stalls = 0; return; }
+      stalls++;
+      if (stalls === 4) { say('Restarting camera preview…', 2500); try { await video.play(); } catch { /* ignore */ } }
+      if (stalls === 8 && !closed) {
+        try { video.srcObject = stream; await video.play(); } catch { /* ignore */ }
+        say('Camera preview was blank, reconnected. Capture still works.', 3500);
+        stalls = 0;
+      }
+    }, 500);
+  }
+
   const HD = { width: { ideal: 3840 }, height: { ideal: 2160 } }, SD = { width: { ideal: 1920 }, height: { ideal: 1080 } };
   try {
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('This browser has no camera access.');
@@ -119,6 +143,7 @@ export async function runScanner(deps) {
     video.srcObject = stream;
     await video.play();
     await loadCv();
+    watchPreview();
   } catch (e) {
     teardown(); root.remove();
     return { pages: [], save: false, error: e?.name === 'NotAllowedError' ? 'Camera permission was denied or is blocked here.' : (e?.message || String(e)) };

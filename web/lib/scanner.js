@@ -113,27 +113,29 @@ export async function runScanner(deps) {
   }
 
   // ---- camera ----------------------------------------------------------
-  // Preview watchdog: if the video stops producing frames (seen on some iOS
-  // Safari builds), re-attach the stream. Capture reads the same stream, so this
-  // only affects what the viewfinder shows.
   let frames = 0;
+  const DEBUG = /[?&]debug\b/.test(location.search);
   function watchPreview() {
+    // Frame counting only: live streams do not advance currentTime, so the old
+    // currentTime check misread a working feed as stalled and reconnected it.
     if ('requestVideoFrameCallback' in video) {
       const cb = () => { frames++; if (!closed) video.requestVideoFrameCallback(cb); };
       video.requestVideoFrameCallback(cb);
     }
-    let lastFrames = 0, stalls = 0;
-    const iv = setInterval(async () => {
+    if (!DEBUG) return;
+    const dbg = document.createElement('pre');
+    dbg.className = 'dbg';
+    root.appendChild(dbg);
+    const iv = setInterval(() => {
       if (closed) return clearInterval(iv);
-      const now = 'requestVideoFrameCallback' in video ? frames : video.currentTime;
-      if (now !== lastFrames) { lastFrames = now; stalls = 0; return; }
-      stalls++;
-      if (stalls === 4) { say('Restarting camera preview…', 2500); try { await video.play(); } catch { /* ignore */ } }
-      if (stalls === 8 && !closed) {
-        try { video.srcObject = stream; await video.play(); } catch { /* ignore */ }
-        say('Camera preview was blank, reconnected. Capture still works.', 3500);
-        stalls = 0;
-      }
+      dbg.textContent = [
+        'rVFC: ' + ('requestVideoFrameCallback' in video),
+        'frames: ' + frames,
+        'readyState: ' + video.readyState,
+        'video: ' + video.videoWidth + 'x' + video.videoHeight,
+        'paused: ' + video.paused,
+        'track: ' + track.readyState + ' muted=' + track.muted,
+      ].join('\n');
     }, 500);
   }
 

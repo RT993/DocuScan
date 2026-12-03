@@ -69,7 +69,8 @@ export async function runScanner(deps) {
   const I = ICON;
   const root = el(`
 <div class="scn" role="dialog" aria-label="Document scanner">
-  <video playsinline muted autoplay></video>
+  <video class="src" playsinline muted autoplay></video>
+  <canvas class="pv"></canvas>
   <canvas class="ov"></canvas>
   <div class="flash"></div>
   <div class="bar top glass" role="toolbar" aria-label="Camera options">
@@ -193,6 +194,23 @@ export async function runScanner(deps) {
     });
   }
 
+  // ---- viewfinder ------------------------------------------------------
+  // The viewfinder paints camera frames onto a canvas ourselves. Some iOS Safari
+  // builds show a <video> element black even while its frames are readable.
+  const pv = $('canvas.pv');
+  function paintPreview() {
+    if (closed) return;
+    requestAnimationFrame(paintPreview);
+    const dpr = window.devicePixelRatio || 1;
+    if (pv.width !== pv.clientWidth * dpr) { pv.width = pv.clientWidth * dpr; pv.height = pv.clientHeight * dpr; }
+    const g = pv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.fillStyle = '#000'; g.fillRect(0, 0, pv.clientWidth, pv.clientHeight);
+    if (video.readyState >= 2 && video.videoWidth) {
+      const f = frameRect();
+      try { g.drawImage(video, f.x, f.y, f.w, f.h); } catch { /* frame not ready yet */ }
+    }
+  }
+
   // ---- detection loop ---------------------------------------------------
   const mid = document.createElement('canvas');
   let issue = null, hintTimer = null;
@@ -233,6 +251,7 @@ export async function runScanner(deps) {
     draw();
   }
   tick();
+  paintPreview();
 
   // ---- capture ---------------------------------------------------------
   function addPage(page) {

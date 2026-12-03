@@ -114,7 +114,6 @@ export async function runScanner(deps) {
 
   // ---- camera ----------------------------------------------------------
   let frames = 0;
-  const DEBUG = /[?&]debug\b/.test(location.search);
   function watchPreview() {
     // Frame counting only: live streams do not advance currentTime, so the old
     // currentTime check misread a working feed as stalled and reconnected it.
@@ -122,21 +121,6 @@ export async function runScanner(deps) {
       const cb = () => { frames++; if (!closed) video.requestVideoFrameCallback(cb); };
       video.requestVideoFrameCallback(cb);
     }
-    if (!DEBUG) return;
-    const dbg = document.createElement('pre');
-    dbg.className = 'dbg';
-    root.appendChild(dbg);
-    const iv = setInterval(() => {
-      if (closed) return clearInterval(iv);
-      dbg.textContent = [
-        'rVFC: ' + ('requestVideoFrameCallback' in video),
-        'frames: ' + frames,
-        'readyState: ' + video.readyState,
-        'video: ' + video.videoWidth + 'x' + video.videoHeight,
-        'paused: ' + video.paused,
-        'track: ' + track.readyState + ' muted=' + track.muted,
-      ].join('\n');
-    }, 500);
   }
 
   const HD = { width: { ideal: 3840 }, height: { ideal: 2160 } }, SD = { width: { ideal: 1920 }, height: { ideal: 1080 } };

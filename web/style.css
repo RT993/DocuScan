@@ -200,3 +200,7 @@ dialog.sheet::backdrop{background:rgba(0,0,0,.55)}
 .optTitle{white-space:nowrap}
 #optSummary{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right}
 .scn .chipsbar button{padding:7px 11px;font-size:13px}
+
+/* Safari can render the camera feed black underneath backdrop-filter panels,
+   so the camera screen uses solid panels instead of frosted glass. */
+.scn .glass,.scn .presets,.scn .chipsbar{-webkit-backdrop-filter:none;backdrop-filter:none;background:rgba(38,38,42,.94)}

@@ -1,4 +1,4 @@
-import { loadCv, getCv, blobToCanvas, detectQuad, processPage, makeTransparent, orderCorners } from './lib/pipeline.js';
+import { loadCv, getCv, blobToCanvas, detectQuad, renderPage, makeTransparent, orderCorners } from './lib/pipeline.js';
 import { recognise } from './lib/ocr.js';
 import { buildPdf } from './lib/pdf.js';
 import * as store from './lib/store.js';
@@ -15,47 +15,36 @@ const state = {
 const list = () => state.fronts;
 
 // ---------------------------------------------------------------- settings
-const FIELDS = ['dpi', 'colorMode', 'paper', 'format', 'lang', 'quality'];
-const CHECKS = { autoCrop: 'autoCrop', shadows: 'shadows', whiten: 'whiten', runOcr: 'runOcr', docOnly: 'docOnly', transparent: 'transparent' };
+// Deliberately few options. Resolution, paper size, JPEG quality and language
+// are chosen automatically (see renderPage and recognise).
+const FIELDS = ['mode', 'colorMode', 'format'];
+const CHECKS = { runOcr: 'runOcr', transparent: 'transparent' };
+const DEFAULTS = { mode: 'document', colorMode: 'color', format: 'spdf', runOcr: true, transparent: false };
 
 function readSettings() {
   const s = {};
   FIELDS.forEach(f => { s[f] = $(f).value; });
-  s.dpi = +s.dpi; s.quality = Math.min(100, Math.max(40, +s.quality || 85));
   Object.entries(CHECKS).forEach(([k, id]) => { s[k] = $(id).checked; });
   s.password = $('password').value;
+  s.lang = 'eng+ita';
   return s;
 }
 function applySettings(s) {
-  const m = { ...s };
-  if (m.format && !['spdf', 'pdf', 'jpeg', 'png'].includes(m.format)) m.format = 'spdf';
-  FIELDS.forEach(f => { if (m[f] !== undefined) $(f).value = m[f]; });
-  Object.entries(CHECKS).forEach(([k, id]) => { if (m[k] !== undefined) $(id).checked = m[k]; });
+  FIELDS.forEach(f => { if (s[f] !== undefined) $(f).value = s[f]; });
+  Object.entries(CHECKS).forEach(([k, id]) => { if (s[k] !== undefined) $(id).checked = s[k]; });
   summary();
 }
 function summary() {
   const s = readSettings();
+  const md = s.mode === 'photo' ? 'Photo' : 'Document';
   const cm = { color: 'Colour', gray: 'Grayscale', bw: 'B&W' }[s.colorMode] || s.colorMode;
   const fm = { spdf: 'Searchable PDF', pdf: 'PDF', jpeg: 'JPEG', png: 'PNG' }[s.format] || s.format;
-  $('optSummary').textContent = `${s.dpi} dpi · ${cm} · ${fm}`;
+  $('optSummary').textContent = `${md} · ${cm} · ${fm}`;
+  // transparency only applies to a PNG of a document
+  $('transparentRow').hidden = !(s.format === 'png' && s.mode === 'document');
+  $('runOcr').closest('label').hidden = s.format !== 'spdf';
 }
 document.querySelectorAll('#options select,#options input').forEach(e => e.addEventListener('change', summary));
-
-function renderPresets() {
-  $('preset').innerHTML = '<option value="">Custom</option>' +
-    store.getPresets().map((p, i) => `<option value="${i}">${esc(p.name)}</option>`).join('');
-}
-$('preset').onchange = () => {
-  const p = store.getPresets()[+$('preset').value];
-  if (p) applySettings(p.s);
-};
-$('savePreset').onclick = async () => {
-  const name = await askText('Preset name');
-  if (!name?.trim()) return;
-  const { password, ...s } = readSettings(); // never store passwords
-  store.savePreset({ name: name.trim(), s });
-  renderPresets();
-};
 
 function renderFolders() {
   const f = store.getFolders();
@@ -125,9 +114,8 @@ $('scanBtn').onclick = async () => {
   setStatus('Opening camera…');
   const res = await runScanner({
     makePage, editCorners: openCrop, ask, getSettings: readSettings,
-    listPresets: () => store.getPresets(),
-    currentPreset: () => ($('preset').value === '' ? -1 : +$('preset').value),
-    applyPreset: i => { const p = store.getPresets()[i]; if (p) { $('preset').value = String(i); applySettings(p.s); } },
+    toggleMode: () => { $('mode').value = $('mode').value === 'photo' ? 'document' : 'photo'; summary(); return $('mode').value; },
+    getMode: () => $('mode').value,
   });
   setStatus('');
   if (res.error) { setStatus(res.error + ' Use “Take one photo” or “Import” instead.'); return; }
@@ -217,31 +205,34 @@ $('go').onclick = async () => {
   try {
     await loadCv(); const cv = getCv();
     const out = [];
-    let texts = [], eff = s.dpi;
+    let texts = [], eff = Infinity;
     const missing = [];
+    let ocrFailed = '';
     for (let i = 0; i < pages.length; i++) {
       const p = pages[i];
       setStatus(`Page ${i + 1}/${pages.length}: cleaning up…`); setProgress(i / pages.length);
       await new Promise(r => setTimeout(r)); // let the UI paint
       const src = await blobToCanvas(p.file);
-      const r = applyRotation(processPage(cv, src, p.quad || null, filterSettings(s, p.filter)), p.rot || 0);
+      const r = applyRotation(renderPage(cv, src, p.quad || null, filterSettings(s, p.filter)), p.rot || 0);
       src.width = src.height = 0; // free memory early (iOS)
       eff = Math.min(eff, r.effectiveDpi);
       if (r.notFound) missing.push(i + 1);
       let ocr = null;
       if (s.runOcr) {
         setStatus(`Page ${i + 1}/${pages.length}: reading text…`);
-        ocr = await recognise(r.ocrCanvas, s.lang, m => {
-          if (m.status === 'recognizing text') setProgress((i + m.progress) / pages.length);
-          else if (m.status?.startsWith('loading')) setStatus(`Loading ${s.lang} language data (first time only)…`);
-        });
-        texts.push(ocr.text);
+        try {
+          ocr = await recognise(r.ocrCanvas, s.lang, m => {
+            if (m.status === 'recognizing text') setProgress((i + m.progress) / pages.length);
+            else if (m.status?.startsWith('loading')) setStatus(`Loading ${s.lang} language data (first time only)…`);
+          });
+          texts.push(ocr.text);
+        } catch (e) { console.error(e); ocrFailed = e.message || String(e); } // never lose the scan over OCR
       }
       const transparent = s.transparent && s.format === 'png';
       if (transparent) makeTransparent(r.canvas);
       const lossless = transparent || s.colorMode === 'bw' || s.format === 'png';
       const mime = lossless ? 'image/png' : 'image/jpeg';
-      const blob = await new Promise(res => r.canvas.toBlob(res, mime, s.quality / 100));
+      const blob = await new Promise(res => r.canvas.toBlob(res, mime, 0.92));
       out.push({ blob, mime, width: r.width, height: r.height, ocr });
       r.canvas.width = r.canvas.height = 0; r.ocrCanvas.width = r.ocrCanvas.height = 0;
     }
@@ -260,7 +251,8 @@ $('go').onclick = async () => {
     state.fronts = [];
     renderPages();
     const warn = missing.length ? ` Couldn't find the document edges on page ${missing.join(', ')}: tap ✂ on the page and drag the corners, or retake it on a contrasting surface.` : '';
-    setStatus(warn ? 'Saved.' + warn : eff < s.dpi ? `Saved. Resolution reduced to ${eff} dpi to fit this device's image-size limit.` : 'Saved to Library.');
+    const low = eff < 150 ? ` The photo was small (about ${eff} dpi); move closer for sharper text.` : '';
+    setStatus(warn ? 'Saved.' + warn : ocrFailed ? 'Saved, but text recognition failed (' + ocrFailed + '). The PDF has no searchable text.' : 'Saved to Library.' + low);
     setProgress(null);
     await showLibrary();
   } catch (e) {
@@ -321,6 +313,6 @@ async function shareDoc(d) {
 
 // -------------------------------------------------------------------- init
 paintIcons();
-renderPresets(); renderFolders(); applySettings(store.getPresets()[0].s); renderPages();
+renderFolders(); applySettings(DEFAULTS); renderPages();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 window.__docuscan = { state, store }; // handy for debugging/tests

@@ -2,14 +2,15 @@
 // camera view with a yellow page outline, auto-capture when the page is held
 // steady (or manual shutter), then a review screen with Crop / Filter /
 // Rotate / Retake / Delete, and Save.
-import { loadCv, getCv, detectQuad, frameQuality, processPage, orderCorners } from './pipeline.js';
+import { loadCv, getCv, detectQuad, frameQuality, renderPage, orderCorners } from './pipeline.js';
 import { ICON } from './icons.js';
 
+// Per-page looks. Each one overrides the global Mode / Colour settings.
 export const FILTERS = {
-  color: { label: 'Color', s: { colorMode: 'color', shadows: true, whiten: false, docOnly: false } },
-  gray: { label: 'Grayscale', s: { colorMode: 'gray', shadows: true, whiten: false, docOnly: false } },
-  bw: { label: 'B&W', s: { colorMode: 'bw', shadows: true, whiten: false, docOnly: false } },
-  photo: { label: 'Photo', s: { colorMode: 'color', shadows: false, whiten: false, docOnly: false } },
+  color: { label: 'Colour', s: { mode: 'document', color: 'color' } },
+  gray: { label: 'Grayscale', s: { mode: 'document', color: 'gray' } },
+  bw: { label: 'B&W', s: { mode: 'document', color: 'bw' } },
+  photo: { label: 'Photo', s: { mode: 'photo', color: 'color' } },
 };
 /** Settings for one page: the global settings, overridden by the page's own filter. */
 export const filterSettings = (base, f) => (f && FILTERS[f] ? { ...base, ...FILTERS[f].s } : base);
@@ -25,7 +26,7 @@ export function rotateCanvas(c, deg) {
   x.drawImage(c, -c.width / 2, -c.height / 2);
   return o;
 }
-/** Applies a page's rotation to a processPage() result. */
+/** Applies a page's rotation to a renderPage() result. */
 export function applyRotation(r, deg) {
   if (!((deg % 360) + 360) % 360) return r;
   const same = r.ocrCanvas === r.canvas;
@@ -62,7 +63,7 @@ const el = (html) => { const t = document.createElement('template'); t.innerHTML
 
 /**
  * deps: { makePage(blob, quadHint) -> page, editCorners(page) -> Promise, ask(msg, ok) -> Promise<bool>,
- *         getSettings(), listPresets() -> [{name}], currentPreset() -> index|-1, applyPreset(i) }
+ *         getSettings(), toggleMode(), getMode() }
  * Resolves { pages, save, error? }. `pages` is the session's captured pages.
  */
 export async function runScanner(deps) {
@@ -84,11 +85,10 @@ export async function runScanner(deps) {
   <div class="chipsbar glass" hidden role="radiogroup" aria-label="Filter for new pages"></div>
   <button class="fab glass" data-a="review" aria-label="Edit scanned pages" hidden>${I.edit}Edit<span class="badge"></span></button>
   <div class="hint glass" aria-live="polite">Looking for a document…</div>
-  <div class="presets glass" hidden role="dialog" aria-label="Presets"></div>
   <div class="bar dock glass">
     <button class="db" data-a="gallery">${I.image}Gallery</button>
     <button class="shutter" data-a="shutter" aria-label="Take picture">${I.camera}</button>
-    <button class="db" data-a="presets" aria-expanded="false"><b>DOC</b>Presets</button>
+    <button class="db" data-a="mode" aria-pressed="false"><b>DOC</b>Document</button>
   </div>
   <input class="gal" type="file" accept="image/*" multiple hidden>
 </div>`);
@@ -287,14 +287,11 @@ export async function runScanner(deps) {
     const opts = [[null, 'Auto'], ...Object.entries(FILTERS).map(([k, f]) => [k, f.label])];
     $('.chipsbar').innerHTML = opts.map(([k, l]) => `<button role="radio" aria-checked="${sessionFilter === k}" class="${sessionFilter === k ? 'on' : ''}" data-sf="${k ?? ''}">${l}</button>`).join('');
   }
-  function renderPresets() {
-    const list = deps.listPresets?.() || [], curI = deps.currentPreset?.() ?? -1;
-    $('.presets').innerHTML = '<h4>Presets</h4>' + list.map((p, i) => `<button data-p="${i}" class="${i === curI ? 'on' : ''}"><span>${p.name.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))}</span>${i === curI ? I.check : ''}</button>`).join('');
-  }
   const closePanels = except => {
     if (except !== 'filters') { $('.chipsbar').hidden = true; $('[data-a=filters]').setAttribute('aria-expanded', 'false'); }
-    if (except !== 'presets') { $('.presets').hidden = true; $('[data-a=presets]').setAttribute('aria-expanded', 'false'); }
   };
+  const paintMode = () => { const b = $('[data-a=mode]'); const photo = deps.getMode?.() === 'photo'; b.querySelector('b').textContent = photo ? 'PHOTO' : 'DOC'; b.lastChild.textContent = photo ? 'Photo' : 'Document'; b.setAttribute('aria-pressed', String(photo)); };
+  paintMode();
 
   // ---- gallery import -----------------------------------------------------
   $('.gal').onchange = async e => {
@@ -315,11 +312,9 @@ export async function runScanner(deps) {
   root.addEventListener('click', async e => {
     const sf = e.target.closest('[data-sf]');
     if (sf) { sessionFilter = sf.dataset.sf || null; renderFilterChips(); press($('[data-a=filters]'), !!sessionFilter); return; }
-    const pr = e.target.closest('[data-p]');
-    if (pr) { deps.applyPreset?.(+pr.dataset.p); closePanels(); say(`Preset: ${deps.listPresets()[+pr.dataset.p].name}`, 2000); return; }
     const b = e.target.closest('[data-a]'); if (!b || busy) return;
     const a = b.dataset.a;
-    if (a !== 'filters' && a !== 'presets') closePanels();
+    if (a !== 'filters') closePanels();
     if (a === 'shutter') capture();
     if (a === 'auto') { auto = !auto; press(b, auto); stable = 0; }
     if (a === 'grid') { grid = !grid; press(b, grid); draw(); }
@@ -329,7 +324,7 @@ export async function runScanner(deps) {
     }
     if (a === 'torch') { const on = !b.classList.contains('on'); press(b, on); try { await track.applyConstraints({ advanced: [{ torch: on }] }); } catch { press(b, false); } }
     if (a === 'filters') { const open = $('.chipsbar').hidden; closePanels('filters'); renderFilterChips(); $('.chipsbar').hidden = !open; b.setAttribute('aria-expanded', String(open)); }
-    if (a === 'presets') { const open = $('.presets').hidden; closePanels('presets'); renderPresets(); $('.presets').hidden = !open; b.setAttribute('aria-expanded', String(open)); }
+    if (a === 'mode') { deps.toggleMode?.(); paintMode(); say(deps.getMode?.() === 'photo' ? 'Photo mode: no clean-up' : 'Document mode: clean-up on', 2000); }
     if (a === 'gallery') $('.gal').click();
     if (a === 'cancel') {
       if (pages.length && !(await deps.ask(`Discard ${pages.length} scanned page${pages.length > 1 ? 's' : ''}?`, 'Discard'))) return;
@@ -385,8 +380,8 @@ export async function runScanner(deps) {
         await new Promise(r => setTimeout(r, 20));
         if (my !== token) return;
         try {
-          const base = { ...deps.getSettings(), dpi: 100, runOcr: false, transparent: false };
-          const r = applyRotation(processPage(getCv(), p.prevCanvas, p.quad || null, filterSettings(base, p.filter)), p.rot || 0);
+          const base = { ...deps.getSettings(), runOcr: false, transparent: false };
+          const r = applyRotation(renderPage(getCv(), p.prevCanvas, p.quad || null, filterSettings(base, p.filter)), p.rot || 0);
           pv.replaceChildren(r.canvas); r.canvas.setAttribute('aria-label', `Page ${i + 1} preview`);
         } catch (e) { pv.textContent = 'Preview failed: ' + (e.message || e); }
         pv.classList.remove('loading');

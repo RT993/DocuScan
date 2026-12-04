@@ -37,17 +37,3 @@ const ls = {
 export const getFolders = () => ls.get('folders', ['Inbox']);
 export const addFolder = n => { const f = getFolders(); if (n && !f.includes(n)) { f.push(n); ls.set('folders', f); } return f; };
 
-export const DEFAULT_PRESETS = [
-  { name: 'Text document (300 dpi, B&W)', s: { dpi: 300, colorMode: 'bw', format: 'spdf' } },
-  { name: 'Receipt (200 dpi, grayscale)', s: { dpi: 200, colorMode: 'gray', whiten: true, format: 'spdf' } },
-  { name: 'Fine print / graphics (600 dpi, colour)', s: { dpi: 600, colorMode: 'color', shadows: false, format: 'pdf' } },
-  { name: 'Document only — background removed', s: { dpi: 300, colorMode: 'color', docOnly: true, transparent: false, shadows: false, whiten: false, format: 'spdf' } },
-  { name: 'Signature / stamp — transparent PNG', s: { dpi: 300, colorMode: 'color', docOnly: true, transparent: true, runOcr: false, shadows: false, whiten: false, format: 'png' } },
-  { name: 'Photo (JPEG, colour)', s: { dpi: 300, colorMode: 'color', shadows: false, runOcr: false, format: 'jpeg' } },
-];
-const custom = () => ls.get('presets', []);
-const BASE = { docOnly: false, transparent: false };
-export const getPresets = () => [...DEFAULT_PRESETS.map(d => ({ ...d, s: { ...BASE, ...d.s } })), ...custom().filter(c => !DEFAULT_PRESETS.some(d => d.name === c.name))];
-export const savePreset = p => {
-  const list = custom().filter(x => x.name !== p.name); list.push(p); ls.set('presets', list); return getPresets();
-};

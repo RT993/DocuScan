@@ -53,13 +53,8 @@ for lang in ('eng', 'ita'):
 
 app = (web / 'app.js').read_text()
 reps = [
- ("        ocr = await recognise(r.ocrCanvas, s.lang, m => {\n          if (m.status === 'recognizing text') setProgress((i + m.progress) / pages.length);\n          else if (m.status?.startsWith('loading')) setStatus(`Loading ${s.lang} language data (first time only)…`);\n        });\n        texts.push(ocr.text);",
-  "        try {\n          ocr = await recognise(r.ocrCanvas, s.lang, m => {\n            if (m.status === 'recognizing text') setProgress((i + m.progress) / pages.length);\n            else if (m.status?.startsWith('loading')) setStatus(`Loading ${s.lang} language data (first time only)…`);\n          });\n          texts.push(ocr.text);\n        } catch (e) { console.error(e); ocrFailed = e.message || String(e); }"),
- ("    const missing = [];", "    const missing = [];\n    let ocrFailed = '';"),
- ("setStatus(warn ? 'Saved.' + warn : eff < s.dpi ?", "setStatus(warn ? 'Saved.' + warn : ocrFailed ? 'Saved, but text recognition failed (' + ocrFailed + '). The PDF has no searchable text.' : eff < s.dpi ?"),
  ("async function shareDoc(d) {\n  const files",
   "async function shareDoc(d) {\n  try {\n    const dl = await window.claude?.use?.('downloads');\n    if (dl) {\n      for (const f of d.files) await dl.save({ filename: f.name, data: f.blob });\n      return;\n    }\n  } catch (e) { if (e?.code === 'declined') return; setStatus('Could not save: ' + (e?.message || e)); }\n  const files"),
- ("if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});\n", ""),
 ]
 for old, new in reps:
     assert old in app, 'app.js changed; update build_artifact.py: ' + old[:50]

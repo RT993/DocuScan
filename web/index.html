@@ -42,37 +42,29 @@
     <div class="row">
       <label>Folder
         <span class="inline"><select id="folder"></select><button type="button" id="addFolder" class="iconbtn" aria-label="Add folder" data-icon="plus"></button></span></label>
-      <label>Preset <select id="preset"></select></label>
     </div>
   </div>
 
   <details id="options" class="card glass">
     <summary><span data-icon="sliders"></span><span class="optTitle">Scan options</span><span id="optSummary" class="muted"></span></summary>
     <div class="grid">
-      <label>Resolution
-        <select id="dpi"><option>150</option><option>200</option><option selected>300</option><option>600</option></select>
-        <small>200–300 dpi for text, 600 for fine print</small></label>
-      <label>Colour mode
+      <label>Mode
+        <select id="mode">
+          <option value="document">Document (clean up)</option>
+          <option value="photo">Photo (no cleanup)</option>
+        </select></label>
+      <label>Colour
         <select id="colorMode"><option value="color">Colour</option><option value="gray">Grayscale</option><option value="bw">Black &amp; white</option></select></label>
-      <label>Paper
-        <select id="paper"><option value="a4">A4</option><option value="letter">Letter</option><option value="legal">Legal</option></select></label>
       <label>Export as
         <select id="format"><option value="spdf">Searchable PDF</option><option value="pdf">PDF</option><option value="jpeg">JPEG</option><option value="png">PNG</option></select></label>
-      <label>Text language
-        <select id="lang"><option value="eng+ita">English + Italian</option><option value="eng">English</option><option value="ita">Italian</option></select></label>
-      <label>JPEG quality <input id="quality" type="number" min="40" max="100" value="85"></label>
+      <label>PDF password (optional)
+        <input id="password" type="password" autocomplete="new-password"></label>
     </div>
     <div class="switches">
-      <label class="check"><input type="checkbox" id="docOnly"><span>Document only — remove background<small>Cuts away table, hands and shadows; paper turns clean white</small></span></label>
-      <label class="check"><input type="checkbox" id="transparent"><span>Transparent background<small>PNG export only — for signatures, stamps, logos</small></span></label>
-      <label class="check"><input type="checkbox" id="autoCrop" checked><span>Auto-crop &amp; flatten</span></label>
-      <label class="check"><input type="checkbox" id="shadows" checked><span>Remove shadows</span></label>
-      <label class="check"><input type="checkbox" id="whiten"><span>Whiten background</span></label>
-      <label class="check"><input type="checkbox" id="runOcr" checked><span>Recognise text (OCR)</span></label>
+      <label class="check"><input type="checkbox" id="runOcr" checked><span>Searchable text<small>Reads English and Italian; needed for search</small></span></label>
+      <label class="check" id="transparentRow"><input type="checkbox" id="transparent"><span>Transparent background<small>PNG only, for signatures and stamps</small></span></label>
     </div>
-    <label>PDF password (optional) <input id="password" type="password" autocomplete="new-password"></label>
     <small class="muted">Basic PDF encryption (RC4-128): casual privacy, not strong security.</small>
-    <button id="savePreset" class="link">Save settings as preset…</button>
   </details>
 
   <button id="go" class="cta" disabled>Process &amp; save</button>

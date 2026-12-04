@@ -127,38 +127,6 @@ function trimBorder(cv, m) {
   return out;
 }
 
-/**
- * Background removal by illumination normalisation: divide by an estimate of
- * the paper's brightness so paper becomes uniform white while ink keeps its
- * colour. (Better than a threshold: keeps stamps, logos and light pencil.)
- */
-function normalizeBackground(cv, m, T) {
-  const planes = T(new cv.MatVector());
-  cv.split(m, planes);
-  const outs = T(new cv.MatVector());
-  const f = 4; // estimate the paper on a 1/4 size copy: fast, and ink strokes vanish
-  for (let i = 0; i < planes.size(); i++) {
-    const p = planes.get(i);
-    const small = new cv.Mat(), bg = new cv.Mat(), up = new cv.Mat(), out = new cv.Mat();
-    cv.resize(p, small, new cv.Size(Math.max(8, Math.round(p.cols / f)), Math.max(8, Math.round(p.rows / f))), 0, 0, cv.INTER_AREA);
-    const kk = Math.max(3, Math.round(Math.min(small.cols, small.rows) / 60) | 1);
-    const kern = cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(kk, kk));
-    cv.dilate(small, small, kern); // wipes out dark ink
-    const mk = Math.max(5, Math.round(Math.min(small.cols, small.rows) / 12) | 1);
-    cv.medianBlur(small, bg, mk);
-    cv.resize(bg, up, new cv.Size(p.cols, p.rows), 0, 0, cv.INTER_LINEAR);
-    cv.divide(p, up, out, 255, -1);
-    outs.push_back(out);
-    [p, small, bg, up, out, kern].forEach(x => x.delete());
-  }
-  const merged = T(new cv.Mat());
-  cv.merge(outs, merged);
-  // levels: anything brighter than ~228 becomes pure white, deep ink stays dark
-  const lv = T(new cv.Mat());
-  cv.convertScaleAbs(merged, lv, 255 / (228 - 30), -30 * 255 / (228 - 30));
-  return lv;
-}
-
 /** Turns paper white into transparency (signatures, stamps, logos). Ink colour is kept. */
 export function makeTransparent(canvas) {
   const ctx = canvas.getContext('2d');
@@ -223,7 +191,7 @@ export function detectQuad(cv, canvas, opts = {}) {
     cv.threshold(blur, otsu, 0, 255, cv.THRESH_BINARY + cv.THRESH_OTSU);
     candidates.push(otsu);
 
-    const minArea = W * H * (opts.minArea ?? 0.2), maxArea = W * H * 0.97, minContrast = opts.minContrast ?? 10;
+    const minArea = W * H * (opts.minArea ?? 0.05), maxArea = W * H * 0.97, minContrast = opts.minContrast ?? 10;
     for (const img of candidates) {
       const contours = T(new cv.MatVector());
       const hier = T(new cv.Mat());
@@ -248,105 +216,6 @@ export function detectQuad(cv, canvas, opts = {}) {
     }
     return opts.segment === false ? null : segmentQuad(cv, small, T);
   } finally { mats.forEach(m => m.delete()); }
-}
-
-/**
- * Full processing of one page.
- * @param quad normalised corners or null; s = settings
- * @returns {canvas, ocrCanvas, width, height, effectiveDpi, notFound}
- */
-export function processPage(cv, srcCanvas, quad, s) {
-  const mats = [];
-  const T = m => (mats.push(m), m);
-  try {
-    let img = T(cv.imread(srcCanvas)); // RGBA
-
-    let notFound = false;
-    if ((s.autoCrop || s.docOnly) && quad) {
-      const W = img.cols, H = img.rows;
-      const q = quad.map(p => ({ x: p.x * W, y: p.y * H }));
-      const d = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
-      const w = Math.round(Math.max(d(q[0], q[1]), d(q[3], q[2])));
-      const h = Math.round(Math.max(d(q[0], q[3]), d(q[1], q[2])));
-      if (w > 100 && h > 100) {
-        const from = T(cv.matFromArray(4, 1, cv.CV_32FC2, q.flatMap(p => [p.x, p.y])));
-        const to = T(cv.matFromArray(4, 1, cv.CV_32FC2, [0, 0, w - 1, 0, w - 1, h - 1, 0, h - 1]));
-        const M = T(cv.getPerspectiveTransform(from, to));
-        const out = T(new cv.Mat());
-        cv.warpPerspective(img, out, M, new cv.Size(w, h), cv.INTER_LINEAR, cv.BORDER_REPLICATE, new cv.Scalar());
-        img = out;
-        const t = trimBorder(cv, img); T(t); img = t; // drop leftover table/shadow strips
-      }
-    } else if (s.docOnly) notFound = true;
-
-    // Resize to the page box at the chosen DPI (effective DPI, not optical).
-    const [pw, ph] = PAPER[s.paper] || PAPER.a4;
-    let f = Math.min(pw * s.dpi / img.cols, ph * s.dpi / img.rows);
-    let effectiveDpi = s.dpi;
-    const cap = Math.sqrt(MAX_PIXELS / (img.cols * img.rows));
-    if (f > cap) { effectiveDpi = Math.round(s.dpi * cap / f); f = cap; }
-    const rw = Math.max(1, Math.round(img.cols * f)), rh = Math.max(1, Math.round(img.rows * f));
-    const resized = T(new cv.Mat());
-    cv.resize(img, resized, new cv.Size(rw, rh), 0, 0, f < 1 ? cv.INTER_AREA : cv.INTER_CUBIC);
-
-    let ocrCanvas = null;
-    let m = T(new cv.Mat());
-    cv.cvtColor(resized, m, cv.COLOR_RGBA2RGB);
-
-    if (s.docOnly) {
-      m = normalizeBackground(cv, m, T);
-    } else if (s.shadows) {
-      const planes = T(new cv.MatVector());
-      cv.split(m, planes);
-      const outs = T(new cv.MatVector());
-      const k = T(cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(7, 7)));
-      for (let i = 0; i < planes.size(); i++) {
-        const p = planes.get(i);
-        const bg = new cv.Mat(), diff = new cv.Mat();
-        cv.dilate(p, bg, k);
-        cv.medianBlur(bg, bg, 21);
-        cv.absdiff(p, bg, diff);
-        cv.bitwise_not(diff, diff);
-        cv.normalize(diff, diff, 0, 255, cv.NORM_MINMAX);
-        outs.push_back(diff);
-        p.delete(); bg.delete(); diff.delete();
-      }
-      const merged = T(new cv.Mat());
-      cv.merge(outs, merged);
-      m = merged;
-    }
-
-    if (s.colorMode !== 'color') {
-      const g = T(new cv.Mat());
-      cv.cvtColor(m, g, cv.COLOR_RGB2GRAY);
-      m = g;
-      if (s.whiten && s.colorMode === 'gray') {
-        const mask = T(new cv.Mat());
-        cv.threshold(m, mask, 200, 255, cv.THRESH_BINARY);
-        cv.max(m, mask, m);
-      }
-      if (s.colorMode === 'bw') {
-        // Keep a grayscale copy for OCR: thresholding erases small accents (à è ù).
-        ocrCanvas = document.createElement('canvas');
-        cv.imshow(ocrCanvas, m);
-        const b = T(new cv.Mat());
-        cv.adaptiveThreshold(m, b, 255, cv.ADAPTIVE_THRESH_GAUSSIAN_C, cv.THRESH_BINARY, 31, 15);
-        m = b;
-      }
-    } else if (s.whiten) {
-      // colour: lift near-white paper to white
-      const mask = T(new cv.Mat());
-      cv.threshold(m, mask, 205, 255, cv.THRESH_BINARY);
-      cv.max(m, mask, m);
-    }
-
-    const canvas = document.createElement('canvas');
-    cv.imshow(canvas, m);
-    return { canvas, ocrCanvas: ocrCanvas || canvas, width: canvas.width, height: canvas.height, effectiveDpi, notFound };
-  } finally {
-    // Mats pushed after reassignments are all tracked; double-delete guarded below.
-    for (const m of mats) { try { if (!m.isDeleted()) m.delete(); } catch { /* already freed */ } }
-  }
 }
 
 /**
@@ -395,4 +264,105 @@ export function frameQuality(cv, canvas, quad) {
     const glare = bright < 235 ? cv.countNonZero(hot) / Math.max(1, total) : 0;
     return { focus: lapStd / (contrast + 5), bright, contrast, glare, area, cutoff };
   } finally { mats.forEach(m => { try { m.delete(); } catch { /* freed */ } }); }
+}
+
+/**
+ * Simplified page renderer (v2). Few settings, no upscaling, colour-preserving.
+ *   mode:  'document' (flatten the paper) | 'photo' (no cleanup)
+ *   color: 'color' | 'gray' | 'bw'
+ * The page is warped to its true shape when found. Output is never larger than
+ * the camera captured, so no detail is invented; effectiveDpi says what we got.
+ */
+export function renderPage(cv, srcCanvas, quad, s) {
+  const mats = [];
+  const T = m => (mats.push(m), m);
+  try {
+    let img = T(cv.imread(srcCanvas)); // RGBA
+    const notFound = !quad;
+    if (quad) {
+      const W = img.cols, H = img.rows;
+      const q = quad.map(p => ({ x: p.x * W, y: p.y * H }));
+      const d = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+      const w = Math.round(Math.max(d(q[0], q[1]), d(q[3], q[2])));
+      const h = Math.round(Math.max(d(q[0], q[3]), d(q[1], q[2])));
+      if (w > 100 && h > 100) {
+        const from = T(cv.matFromArray(4, 1, cv.CV_32FC2, q.flatMap(p => [p.x, p.y])));
+        const to = T(cv.matFromArray(4, 1, cv.CV_32FC2, [0, 0, w - 1, 0, w - 1, h - 1, 0, h - 1]));
+        const M = T(cv.getPerspectiveTransform(from, to));
+        const out = T(new cv.Mat());
+        cv.warpPerspective(img, out, M, new cv.Size(w, h), cv.INTER_LINEAR, cv.BORDER_REPLICATE, new cv.Scalar());
+        img = out;
+        const t = trimBorder(cv, img); T(t); img = t; // drop leftover table strips at the edges
+      }
+    }
+
+    // Downscale only. A4 at 300 dpi is the ceiling; smaller captures stay as they are.
+    const portrait = img.rows >= img.cols;
+    const maxW = (portrait ? PAPER.a4[0] : PAPER.a4[1]) * 300, maxH = (portrait ? PAPER.a4[1] : PAPER.a4[0]) * 300;
+    let f = Math.min(1, maxW / img.cols, maxH / img.rows);
+    const cap = Math.sqrt(MAX_PIXELS / (img.cols * img.rows));
+    if (f > cap) f = cap;
+    if (f < 1) {
+      const resized = T(new cv.Mat());
+      cv.resize(img, resized, new cv.Size(Math.round(img.cols * f), Math.round(img.rows * f)), 0, 0, cv.INTER_AREA);
+      img = resized;
+    }
+    const effectiveDpi = Math.round(Math.min(300, img.cols / (portrait ? PAPER.a4[0] : PAPER.a4[1])));
+
+    let m = T(new cv.Mat());
+    cv.cvtColor(img, m, cv.COLOR_RGBA2RGB);
+
+    // Only flatten a cropped page: on a whole frame the table itself would be lifted.
+    if (s.mode !== 'photo' && !notFound) m = flattenPaper(cv, m, T);
+
+    let ocrCanvas = null;
+    if (s.color === 'gray' || s.color === 'bw') {
+      const g = T(new cv.Mat());
+      cv.cvtColor(m, g, cv.COLOR_RGB2GRAY);
+      m = g;
+      if (s.color === 'bw') {
+        ocrCanvas = document.createElement('canvas');
+        cv.imshow(ocrCanvas, m); // grey copy for OCR: thresholding erodes small accents
+        const block = Math.max(15, Math.min(61, (Math.min(m.cols, m.rows) / 35 | 0) | 1));
+        const b = T(new cv.Mat());
+        cv.adaptiveThreshold(m, b, 255, cv.ADAPTIVE_THRESH_GAUSSIAN_C, cv.THRESH_BINARY, block, 12);
+        m = b;
+      }
+    }
+
+    const canvas = document.createElement('canvas');
+    cv.imshow(canvas, m);
+    return { canvas, ocrCanvas: ocrCanvas || canvas, width: canvas.width, height: canvas.height, effectiveDpi, notFound };
+  } finally {
+    for (const x of mats) { try { if (!x.isDeleted()) x.delete(); } catch { /* freed */ } }
+  }
+}
+
+/**
+ * Evens out uneven light and shadows by dividing each channel by an estimate
+ * of the paper's brightness. Scaling all channels by the same factor keeps the
+ * colours of ink, stamps and paper true (unlike per-channel edits).
+ */
+function flattenPaper(cv, rgb, T) {
+  const gray = T(new cv.Mat());
+  cv.cvtColor(rgb, gray, cv.COLOR_RGB2GRAY);
+  const small = T(new cv.Mat());
+  const sw = Math.max(16, Math.round(gray.cols / 6)), sh = Math.max(16, Math.round(gray.rows / 6));
+  cv.resize(gray, small, new cv.Size(sw, sh), 0, 0, cv.INTER_AREA);
+  const k = T(cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(5, 5)));
+  cv.dilate(small, small, k);            // remove dark ink, keep paper
+  cv.medianBlur(small, small, 5);
+  const bg = T(new cv.Mat());
+  cv.resize(small, bg, new cv.Size(rgb.cols, rgb.rows), 0, 0, cv.INTER_LINEAR);
+  const planes = T(new cv.MatVector());
+  cv.split(rgb, planes);
+  const outs = T(new cv.MatVector());
+  for (let i = 0; i < 3; i++) {
+    const p = planes.get(i), o = new cv.Mat();
+    cv.divide(p, bg, o, 240, -1);        // p * 240 / paper brightness
+    outs.push_back(o); o.delete(); p.delete();
+  }
+  const merged = T(new cv.Mat());
+  cv.merge(outs, merged);
+  return merged;
 }
